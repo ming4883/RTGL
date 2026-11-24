@@ -272,8 +272,9 @@ CONST = {
     "BINDING_VOLUMETRIC_STORAGE"                : 0,
     "BINDING_VOLUMETRIC_SAMPLER"                : 1,
     "BINDING_VOLUMETRIC_SAMPLER_PREV"           : 2,
-#   "BINDING_VOLUMETRIC_ILLUMINATION"           : 3,
-#   "BINDING_VOLUMETRIC_ILLUMINATION_SAMPLER"   : 4,
+    "BINDING_VOLUMETRIC_ILLUMINATION"           : 3,
+    "BINDING_VOLUMETRIC_ILLUMINATION_SAMPLER"   : 4,
+    "BINDING_VOLUMETRIC_EMISSIVE_SURFELS"       : 5,
     "BINDING_FLUID_PARTICLES_ARRAY"             : 0,
     "BINDING_FLUID_GENERATE_ID_TO_SOURCE"       : 1,
     "BINDING_FLUID_SOURCES"                     : 2,
@@ -452,6 +453,11 @@ CONST = {
     "COMPUTE_VOLUMETRIC_GROUP_SIZE_X"       : 16,
     "COMPUTE_VOLUMETRIC_GROUP_SIZE_Y"       : 16,
     "COMPUTE_SCATTER_ACCUM_GROUP_SIZE_X"    : 16,
+    "COMPUTE_EMISSIVE_BUILD_GROUP_SIZE_X"   : 64,
+    "COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_X"  : 8,
+    "COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y"  : 8,
+    "COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z"  : 4,
+    "EMISSIVE_SURFEL_MAX_COUNT"             : 65536,
 
     "VOLUME_ENABLE_NONE"                    : 0,
     "VOLUME_ENABLE_SIMPLE"                  : 1,
@@ -461,7 +467,7 @@ CONST = {
     "HDR_DISPLAY_LINEAR"                    : 1,
     "HDR_DISPLAY_ST2084"                    : 2,
 
-    "ILLUMINATION_VOLUME"                   : 0,
+    "ILLUMINATION_VOLUME"                   : 1,
 
     "COMPUTE_INDIRECT_FINAL_GROUP_SIZE_X"   : 16,
     "COMPUTE_INDIRECT_FINAL_GROUP_SIZE_Y"   : 16,
@@ -642,7 +648,9 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_UINT32,       1,      "hdrDisplay",                       1),
     (TYPE_FLOAT32,      1,      "parallaxMaxDepth",                 1),
     (TYPE_UINT32,       1,      "fluidEnabled",                     1),
-    (TYPE_FLOAT32,      1,      "_pad3",                            1),
+    # Repurposed from padding: intensity multiplier for emissive-surface
+    # in-scatter in volumetric fog. Kept in this slot to preserve std140 offsets.
+    (TYPE_FLOAT32,      1,      "volumeEmissiveMult",               1),
 
     (TYPE_FLOAT32,      4,      "fluidColor",                       1),
 

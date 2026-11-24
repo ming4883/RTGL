@@ -397,7 +397,8 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         *shaderManager,
         *uniform,
         *blueNoise,
-        *framebuffers );
+        *framebuffers,
+        scene->GetASManager()->GetBuffersDescSetLayout() );
 
     rasterizer = std::make_shared< Rasterizer >( 
         device,

@@ -40,14 +40,23 @@ RTGL1::Volumetric::Volumetric( VkDevice              _device,
                                const ShaderManager&  _shaderManager,
                                const GlobalUniform&  _uniform,
                                const BlueNoise&      _rnd,
-                               const Framebuffers&   _framebuffers )
+                               const Framebuffers&   _framebuffers,
+                               VkDescriptorSetLayout _vertexDataDescSetLayout )
     : device( _device )
 {
     CreateSampler();
     CreateImages( _cmdManager, _allocator );
+#if ILLUMINATION_VOLUME
+    emissiveSurfels.Init(
+        _allocator,
+        sizeof( uint32_t ) + EMISSIVE_SURFEL_MAX_COUNT * 3 * sizeof( float ) * 4,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        "Emissive Surfels" );
+#endif
     CreateDescriptors();
     UpdateDescriptors();
-    CreatePipelineLayouts( _uniform, _rnd, _framebuffers );
+    CreatePipelineLayouts( _uniform, _rnd, _framebuffers, _vertexDataDescSetLayout );
     CreatePipelines( _shaderManager );
 }
 
@@ -66,6 +75,9 @@ RTGL1::Volumetric::~Volumetric()
     vkDestroyImage( device, illumination.image, nullptr );
     vkDestroyImageView( device, illumination.view, nullptr );
     MemoryAllocator::FreeDedicated( device, illumination.memory );
+    emissiveSurfels.Destroy();
+    vkDestroyPipelineLayout( device, surfelBuildPipelineLayout, nullptr );
+    vkDestroyPipelineLayout( device, emissiveInjectPipelineLayout, nullptr );
 #endif
     vkDestroyPipelineLayout( device, processPipelineLayout, nullptr );
     vkDestroyPipelineLayout( device, accumPipelineLayout, nullptr );
@@ -380,6 +392,12 @@ void RTGL1::Volumetric::CreateDescriptors()
             .stageFlags      = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_COMPUTE_BIT |
                           VK_SHADER_STAGE_FRAGMENT_BIT,
         },
+        {
+            .binding         = BINDING_VOLUMETRIC_EMISSIVE_SURFELS,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
+        },
 #endif
     };
 
@@ -533,6 +551,23 @@ void RTGL1::Volumetric::UpdateDescriptors()
         static_assert( std::size( wrts ) == std::size( imgs ) );
 
         vkUpdateDescriptorSets( device, std::size( wrts ), wrts, 0, nullptr );
+#if ILLUMINATION_VOLUME
+        VkDescriptorBufferInfo surfelInfo = {
+            .buffer = emissiveSurfels.GetBuffer(),
+            .offset = 0,
+            .range  = emissiveSurfels.GetSize(),
+        };
+        VkWriteDescriptorSet surfelWrite = {
+            .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet          = descSets[ i ],
+            .dstBinding      = BINDING_VOLUMETRIC_EMISSIVE_SURFELS,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo     = &surfelInfo,
+        };
+        vkUpdateDescriptorSets( device, 1, &surfelWrite, 0, nullptr );
+#endif
     }
 }
 
@@ -548,7 +583,8 @@ VkDescriptorSet RTGL1::Volumetric::GetDescSet( uint32_t frameIndex ) const
 
 void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
                                                const BlueNoise&     rnd,
-                                               const Framebuffers&  framebuffers )
+                                const Framebuffers&  framebuffers,
+                                VkDescriptorSetLayout vertexDataDescSetLayout )
 {
     {
         VkDescriptorSetLayout sets[] = {
@@ -605,6 +641,46 @@ void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
                         VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                         "Volumetric Accum pipeline layout" );
     }
+#if ILLUMINATION_VOLUME
+    {
+        VkDescriptorSetLayout sets[] = {
+            uniform.GetDescSetLayout(),
+            vertexDataDescSetLayout,
+            this->GetDescSetLayout(),
+        };
+        VkPushConstantRange push = {
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+            .offset     = 0,
+            .size       = sizeof( uint32_t ),
+        };
+        VkPipelineLayoutCreateInfo info = {
+            .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext                  = nullptr,
+            .flags                  = 0,
+            .setLayoutCount         = std::size( sets ),
+            .pSetLayouts            = sets,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges    = &push,
+        };
+        VkResult r = vkCreatePipelineLayout( device, &info, nullptr, &surfelBuildPipelineLayout );
+        VK_CHECKERROR( r );
+    }
+    {
+        VkDescriptorSetLayout sets[] = {
+            this->GetDescSetLayout(),
+            uniform.GetDescSetLayout(),
+        };
+        VkPipelineLayoutCreateInfo info = {
+            .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext          = nullptr,
+            .flags          = 0,
+            .setLayoutCount = std::size( sets ),
+            .pSetLayouts    = sets,
+        };
+        VkResult r = vkCreatePipelineLayout( device, &info, nullptr, &emissiveInjectPipelineLayout );
+        VK_CHECKERROR( r );
+    }
+#endif
 }
 
 void RTGL1::Volumetric::CreatePipelines( const ShaderManager& shaderManager )
@@ -644,6 +720,32 @@ void RTGL1::Volumetric::CreatePipelines( const ShaderManager& shaderManager )
         SET_DEBUG_NAME(
             device, accumPipeline, VK_OBJECT_TYPE_PIPELINE, "Volumetric Accum pipeline" );
     }
+#if ILLUMINATION_VOLUME
+    {
+        VkComputePipelineCreateInfo info = {
+            .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext  = nullptr,
+            .flags  = 0,
+            .stage  = shaderManager.GetStageInfo( "CEmissiveSurfelBuild" ),
+            .layout = surfelBuildPipelineLayout,
+        };
+        VkResult r = vkCreateComputePipelines(
+            device, VK_NULL_HANDLE, 1, &info, nullptr, &surfelBuildPipeline );
+        VK_CHECKERROR( r );
+    }
+    {
+        VkComputePipelineCreateInfo info = {
+            .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext  = nullptr,
+            .flags  = 0,
+            .stage  = shaderManager.GetStageInfo( "CEmissiveInject" ),
+            .layout = emissiveInjectPipelineLayout,
+        };
+        VkResult r = vkCreateComputePipelines(
+            device, VK_NULL_HANDLE, 1, &info, nullptr, &emissiveInjectPipeline );
+        VK_CHECKERROR( r );
+    }
+#endif
 }
 
 void RTGL1::Volumetric::DestroyPipelines()
@@ -653,4 +755,180 @@ void RTGL1::Volumetric::DestroyPipelines()
 
     vkDestroyPipeline( device, accumPipeline, nullptr );
     accumPipeline = VK_NULL_HANDLE;
+#if ILLUMINATION_VOLUME
+    vkDestroyPipeline( device, surfelBuildPipeline, nullptr );
+    surfelBuildPipeline = VK_NULL_HANDLE;
+    vkDestroyPipeline( device, emissiveInjectPipeline, nullptr );
+    emissiveInjectPipeline = VK_NULL_HANDLE;
+#endif
+}
+
+
+void RTGL1::Volumetric::InjectEmissive( VkCommandBuffer      cmd,
+                                        uint32_t             frameIndex,
+                                        const GlobalUniform& uniform,
+                                        VkDescriptorSet      vertexDataDescSet,
+                                        uint32_t             geometryInstanceCount )
+{
+#if ILLUMINATION_VOLUME
+    if( uniform.GetData()->illumVolumeEnable == 0 )
+    {
+        return;
+    }
+
+    CmdLabel label( cmd, "Volumetric emissive injection" );
+
+    // ---- Pass A: build emissive surfel list from static geometry ----
+    {
+        // Reset count to 0 so Pass B reads a valid, freshly-built list.
+        VkBufferMemoryBarrier2KHR b = {
+            .sType        = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2_KHR,
+            .pNext        = nullptr,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR |
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+            .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_SHADER_WRITE_BIT |
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .buffer              = emissiveSurfels.GetBuffer(),
+            .offset              = 0,
+            .size                = emissiveSurfels.GetSize(),
+        };
+        VkDependencyInfoKHR info = {
+            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .bufferMemoryBarrierCount = 1,
+            .pBufferMemoryBarriers    = &b,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+
+        vkCmdFillBuffer( cmd, emissiveSurfels.GetBuffer(), 0, sizeof( uint32_t ), 0 );
+    }
+
+    {
+        VkBufferMemoryBarrier2KHR b = {
+            .sType        = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2_KHR,
+            .pNext        = nullptr,
+            .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_SHADER_WRITE_BIT,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .buffer              = emissiveSurfels.GetBuffer(),
+            .offset              = 0,
+            .size                = emissiveSurfels.GetSize(),
+        };
+        VkDependencyInfoKHR info = {
+            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .bufferMemoryBarrierCount = 1,
+            .pBufferMemoryBarriers    = &b,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+    }
+
+    {
+        vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, surfelBuildPipeline );
+        VkDescriptorSet sets[] = {
+            uniform.GetDescSet( frameIndex ),
+            vertexDataDescSet,
+            this->GetDescSet( frameIndex ),
+        };
+        vkCmdBindDescriptorSets( cmd,
+                                 VK_PIPELINE_BIND_POINT_COMPUTE,
+                                 surfelBuildPipelineLayout,
+                                 0,
+                                 std::size( sets ),
+                                 sets,
+                                 0,
+                                 nullptr );
+        vkCmdPushConstants( cmd,
+                            surfelBuildPipelineLayout,
+                            VK_SHADER_STAGE_COMPUTE_BIT,
+                            0,
+                            sizeof( geometryInstanceCount ),
+                            &geometryInstanceCount );
+        vkCmdDispatch( cmd,
+                       Utils::GetWorkGroupCount( geometryInstanceCount,
+                                                 COMPUTE_EMISSIVE_BUILD_GROUP_SIZE_X ),
+                       1,
+                       1 );
+    }
+
+    // ---- barrier: surfel writes -> inject reads; illumination ready for write ----
+    {
+        VkBufferMemoryBarrier2KHR bb = {
+            .sType        = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2_KHR,
+            .pNext        = nullptr,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .buffer              = emissiveSurfels.GetBuffer(),
+            .offset              = 0,
+            .size                = emissiveSurfels.GetSize(),
+        };
+        VkDependencyInfoKHR info = {
+            .sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .bufferMemoryBarrierCount = 1,
+            .pBufferMemoryBarriers    = &bb,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+    }
+
+    // ---- Pass B: inject per-froxel in-scatter into g_illuminationVolume ----
+    {
+        vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, emissiveInjectPipeline );
+        VkDescriptorSet sets[] = {
+            this->GetDescSet( frameIndex ),
+            uniform.GetDescSet( frameIndex ),
+        };
+        vkCmdBindDescriptorSets( cmd,
+                                 VK_PIPELINE_BIND_POINT_COMPUTE,
+                                 emissiveInjectPipelineLayout,
+                                 0,
+                                 std::size( sets ),
+                                 sets,
+                                 0,
+                                 nullptr );
+        vkCmdDispatch( cmd,
+                       Utils::GetWorkGroupCount( uint32_t( VOLUMETRIC_SIZE_X ),
+                                                 uint32_t( COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_X ) ),
+                       Utils::GetWorkGroupCount( uint32_t( VOLUMETRIC_SIZE_Y ),
+                                                 uint32_t( COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y ) ),
+                       Utils::GetWorkGroupCount( uint32_t( VOLUMETRIC_SIZE_Z ),
+                                                 uint32_t( COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z ) ) );
+
+    // ---- barrier: injected illumination (compute write) -> volumetric raygen read ----
+    {
+        VkImageMemoryBarrier2KHR b = {
+            .sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR,
+            .pNext         = nullptr,
+            .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask  = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT_KHR,
+            .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout     = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .image         = illumination.image,
+            .subresourceRange = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                                  .baseMipLevel   = 0,
+                                  .levelCount     = 1,
+                                  .baseArrayLayer = 0,
+                                  .layerCount     = 1 },
+        };
+        VkDependencyInfoKHR info = {
+            .sType                  = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers    = &b,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+    }
+    }
+#endif
 }

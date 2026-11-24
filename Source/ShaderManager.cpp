@@ -68,6 +68,8 @@ static ShaderModuleDefinition G_SHADERS[] =
     { "CLuminanceAvg",              "CmLuminanceAvg.comp.spv"               },
     { "CVolumetricProcess",         "CmVolumetricProcess.comp.spv"          },
     { "ScatterAccum",               "CmScatterAccum.comp.spv"               },
+    { "CEmissiveSurfelBuild",       "CmEmissiveSurfelBuild.comp.spv"        },
+    { "CEmissiveInject",            "CmEmissiveInject.comp.spv"             },
     { "Fluid_Generate",             "Fluid_Generate.comp.spv"               },
     { "Fluid_Particles",            "Fluid_Particles.comp.spv"              , USES_RAY_QUERY_OR_POSITION_FETCH },
     { "Fluid_VisualizeVert",        "Fluid_Visualize.vert.spv"              },

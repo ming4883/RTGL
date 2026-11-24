@@ -26,8 +26,9 @@
 #include "GlobalUniform.h"
 #include "IShaderDependency.h"
 #include "MemoryAllocator.h"
+#include "Buffer.h"
 
-#define ILLUMINATION_VOLUME_ 0
+#define ILLUMINATION_VOLUME_ 1
 
 namespace RTGL1
 {
@@ -40,7 +41,8 @@ public:
                 const ShaderManager&  shaderManager,
                 const GlobalUniform&  uniform,
                 const BlueNoise&      rnd,
-                const Framebuffers&   framebuffers );
+                const Framebuffers&   framebuffers,
+                VkDescriptorSetLayout vertexDataDescSetLayout );
     ~Volumetric() override;
 
     Volumetric( const Volumetric& other )                = delete;
@@ -59,6 +61,14 @@ public:
                             float                maxHistoryLength );
     void BarrierToReadIllumination( VkCommandBuffer cmd );
 
+    // Rebuild the emissive surfel list from static geometry and inject their
+    // in-scatter into g_illuminationVolume. Must run before TraceVolumetric().
+    void InjectEmissive( VkCommandBuffer      cmd,
+                         uint32_t             frameIndex,
+                         const GlobalUniform& uniform,
+                         VkDescriptorSet      vertexDataDescSet,
+                         uint32_t             geometryInstanceCount );
+
     void OnShaderReload( const ShaderManager* shaderManager ) override;
 
 private:
@@ -70,7 +80,8 @@ private:
 
     void CreatePipelineLayouts( const GlobalUniform& uniform,
                                 const BlueNoise&     rnd,
-                                const Framebuffers&  framebuffers );
+                                const Framebuffers&  framebuffers,
+                                VkDescriptorSetLayout vertexDataDescSetLayout );
     void CreatePipelines( const ShaderManager& shaderManager );
     void DestroyPipelines();
 
@@ -87,6 +98,7 @@ private:
     VolumeDef scattering[ MAX_FRAMES_IN_FLIGHT ]{};
 #if ILLUMINATION_VOLUME_
     VolumeDef illumination{};
+    Buffer    emissiveSurfels{};
 #endif
 
     VkSampler volumeSampler{ VK_NULL_HANDLE };
@@ -100,5 +112,12 @@ private:
 
     VkPipelineLayout accumPipelineLayout{ VK_NULL_HANDLE };
     VkPipeline       accumPipeline{ VK_NULL_HANDLE };
+
+#if ILLUMINATION_VOLUME_
+    VkPipelineLayout surfelBuildPipelineLayout{ VK_NULL_HANDLE };
+    VkPipeline       surfelBuildPipeline{ VK_NULL_HANDLE };
+    VkPipelineLayout emissiveInjectPipelineLayout{ VK_NULL_HANDLE };
+    VkPipeline       emissiveInjectPipeline{ VK_NULL_HANDLE };
+#endif
 };
 }

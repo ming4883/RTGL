@@ -153,6 +153,23 @@ bool RTGL1::DebugWindows::PrepareForFrame( uint32_t /*frameIndex*/, bool /*vsync
         dx12->TryInit( hwnd, uint32_t( fbW ), uint32_t( fbH ) );
     }
 
+    // The font atlas is normally built by ImGui_ImplDX12_NewFrame()
+    // (CreateDeviceObjects -> CreateFontsTexture -> GetTexDataAsRGBA32), which
+    // only runs when the D3D12 dev backend is ready. That backend needs the
+    // shared D3D12 device created by the DXGI main swapchain, so on the native
+    // Vulkan present path (preferDxgiPresent = false, e.g. r_rtgl_dxgi 0 for
+    // RenderDoc capture) dx12->IsReady() never becomes true and the core
+    // ImGui::NewFrame() below would call SetCurrentFont() with an unbuilt atlas
+    // (g.Font->ContainerAtlas == nullptr), crashing at atlas->TexUvWhitePixel.
+    // Build the atlas eagerly here so ImGui::NewFrame() is safe in both paths.
+    // GetTexDataAsRGBA32()/Build() are idempotent, so this is harmless when the
+    // DX12 backend already built it.
+    {
+        unsigned char* pixels = nullptr;
+        int             w = 0, h = 0, bpp = 0;
+        ImGui::GetIO().Fonts->GetTexDataAsRGBA32( &pixels, &w, &h, &bpp );
+    }
+
     // Always start an ImGui frame (platform + core). The D3D12 renderer backend
     // NewFrame is only valid once TryInit succeeded. Running the core NewFrame
     // unconditionally keeps Dev_Draw() (which submits widgets every frame) safe

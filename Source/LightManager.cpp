@@ -343,6 +343,7 @@ void RTGL1::LightManager::PrepareForFrame( VkCommandBuffer cmd, uint32_t frameIn
 
     regLightCount = 0;
     dirLightCount = 0;
+    dynamicVolumetricLightID.reset();
 
     // TODO: similar system to just swap desc sets, instead of actual copying
     if( GetLightArrayEnd( regLightCount_Prev, dirLightCount_Prev ) > 0 )
@@ -481,6 +482,15 @@ void RTGL1::LightManager::Add( uint32_t           frameIndex,
                                const LightCopy&   light,
                                const RgTransform* transform )
 {
+    // P7: remember the single light the app tagged as volumetric. Only
+    // one is expected; first one wins for determinism.
+    if( light.additional &&
+        ( light.additional->flags & RG_LIGHT_ADDITIONAL_VOLUMETRIC ) &&
+        !dynamicVolumetricLightID )
+    {
+        dynamicVolumetricLightID = light.base.uniqueID;
+    }
+
     std::visit(
         ext::overloaded{
             [ & ]( const RgLightDirectionalEXT& lext ) {
@@ -804,6 +814,16 @@ auto RTGL1::LightManager::TryGetVolumetricLight( const RgFloat3D&               
                                                  const std::optional< uint64_t >& fallback ) const
     -> std::optional< uint64_t >
 {
+    // P7: a dynamically-uploaded light (dhewm3) tagged with
+    // RG_LIGHT_ADDITIONAL_VOLUMETRIC is captured in Add(). It takes
+    // priority over the staticLights scan: the app already applied the
+    // portal-visibility + screen-area selection, so RTGL must not
+    // re-rank by distance.
+    if( dynamicVolumetricLightID )
+    {
+        return dynamicVolumetricLightID;
+    }
+
     static auto l_isVolumetric = []( const LightCopy& l ) {
         return l.additional && ( l.additional->flags & RG_LIGHT_ADDITIONAL_VOLUMETRIC );
     };

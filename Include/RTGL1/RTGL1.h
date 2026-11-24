@@ -1071,6 +1071,9 @@ typedef struct RgDrawFrameVolumetricParams
     RgFloat3D       fallbackSourceDirection;
     // Multiplier for light for scattering.
     float           lightMultiplier;
+    // Multiplier for the emissive-surface injection into volumetric fog
+    // (ILLUMINATION_VOLUME). Independent of lightMultiplier. Default: 1.0.
+    float           emissiveMult;
     RgBool32        allowTintUnderwater;
     RgFloat3D       underwaterColor;
 } RgDrawFrameVolumetricParams;

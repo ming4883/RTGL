@@ -1,0 +1,67 @@
+// Copyright (c) 2022 Sultim Tsyrendashiev
+// Per-froxel emissive in-scatter injection into g_illuminationVolume.
+// One thread per volumetric cell; gathers the surfel list produced by
+// CmEmissiveSurfelBuild.comp and accumulates phase-weighted radiance.
+// No visibility ray (first version), no temporal accumulation, no normals.
+#version 460
+
+#define DESC_SET_VOLUMETRIC     0
+#define DESC_SET_GLOBAL_UNIFORM 1
+#include "ShaderCommonGLSLFunc.h"
+#include "Volumetric.h"
+
+layout( local_size_x = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_X,
+        local_size_y = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y,
+        local_size_z = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z ) in;
+
+float phaseFunction_Schlick( const vec3 tolight, const vec3 toviewer, float assymetry )
+{
+    float costheta = dot( tolight, toviewer );
+    float k = 1.55 * assymetry - 0.55 * assymetry * assymetry * assymetry;
+    k = min( k, 1.0 );
+    return ( 1 - square( k ) ) / ( 4 * M_PI * square( 1 + k * costheta ) );
+}
+
+void main()
+{
+    const ivec3 cell = ivec3( gl_GlobalInvocationID.xyz );
+    if( any( greaterThanEqual( cell, ivec3( VOLUMETRIC_SIZE_X, VOLUMETRIC_SIZE_Y, VOLUMETRIC_SIZE_Z ) ) ) )
+    {
+        return;
+    }
+
+    if( globalUniform.volumeEnableType != VOLUME_ENABLE_VOLUMETRIC )
+    {
+        imageStore( g_illuminationVolume, cell, vec4( 0.0 ) );
+        return;
+    }
+
+    vec3 center   = volume_getCenter( cell );
+    vec3 toviewer = normalize( globalUniform.cameraPosition.xyz - center );
+
+    uint n = min( count, EMISSIVE_SURFEL_MAX_COUNT );
+    vec3 inScatter = vec3( 0.0 );
+
+    for( uint i = 0; i < n; i++ )
+    {
+        vec4 pa = emissiveSurfelPosArea( i );
+        vec4 nn = emissiveSurfelNormal( i );
+        vec4 rr = emissiveSurfelRadiance( i );
+
+        vec3  toLight = pa.xyz - center;
+        float dist2   = dot( toLight, toLight );
+        if( dist2 < 1e-4 )
+        {
+            continue;
+        }
+        vec3  toLightN = toLight * inversesqrt( dist2 );
+        float nDot     = max( dot( nn.xyz, -toLightN ), 0.0 );
+        float dw       = pa.w * nDot / max( dist2, 1.0 );
+        float p        = phaseFunction_Schlick( toLightN, toviewer,
+                                                globalUniform.volumeAsymmetry );
+
+        inScatter += clampOutputRadiance( rr.rgb, globalUniform.clampDirect ) * dw * p;
+    }
+
+    imageStore( g_illuminationVolume, cell, vec4( inScatter, 0.0 ) );
+}

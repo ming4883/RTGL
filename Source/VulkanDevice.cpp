@@ -547,6 +547,7 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
                                             gu->volumeFallbackSrcColor[ 2 ] > 0.01f );
 
             gu->volumeLightMult = std::max( 0.0f, params.lightMultiplier );
+            gu->volumeEmissiveMult = std::max( 0.0f, params.emissiveMult );
 
             gu->volumeAllowTintUnderwater = params.allowTintUnderwater;
             RG_SET_VEC3_A( gu->volumeUnderwaterColor, params.underwaterColor.data );
@@ -708,6 +709,12 @@ auto RTGL1::VulkanDevice::Render( VkCommandBuffer& cmd, const RgDrawFrameInfo& d
         pathTracer->CalculateInitialReservoirs( params );
         pathTracer->TraceDirectllumination( params );
         pathTracer->TraceIndirectllumination( params );
+        volumetric->InjectEmissive(
+            cmd,
+            frameIndex,
+            *uniform,
+            scene->GetASManager()->GetBuffersDescSet( frameIndex ),
+            scene->GetASManager()->GetGeometryInstanceCount( frameIndex ) );
         pathTracer->TraceVolumetric( params );
 
         if( fluid )

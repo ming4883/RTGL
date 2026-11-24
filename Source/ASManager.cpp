@@ -1323,6 +1323,11 @@ VkDescriptorSet RTGL1::ASManager::GetBuffersDescSet( uint32_t frameIndex ) const
     return buffersDescSets[ frameIndex ];
 }
 
+uint32_t RTGL1::ASManager::GetGeometryInstanceCount( uint32_t frameIndex ) const
+{
+    return geomInfoMgr->GetCount( frameIndex );
+}
+
 VkDescriptorSet RTGL1::ASManager::GetTLASDescSet( uint32_t frameIndex ) const
 {
     // if TLAS wasn't built, return null

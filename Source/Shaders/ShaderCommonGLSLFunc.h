@@ -255,6 +255,35 @@ uniform image3D g_illuminationVolume;
 
 layout(set = DESC_SET_VOLUMETRIC, binding = BINDING_VOLUMETRIC_ILLUMINATION_SAMPLER) 
 uniform sampler3D g_illuminationVolume_Sampler;
+
+// Surfel buffer: 'count' supports atomicAdd (uint); surfels is a flat vec4
+// array with a fixed 3-vec4 stride. std430 padding between count and the
+// vec4 array is deterministic and identical in both shaders (both include
+// this header). Layout:
+//   count                        = number of valid surfels
+//   surfels[3*i + 0]             = vec4(worldPos.xyz, triangleArea)
+//   surfels[3*i + 1]             = vec4(worldNormal.xyz, 0)
+//   surfels[3*i + 2]             = vec4(radiance.rgb, 0)
+layout(set = DESC_SET_VOLUMETRIC, binding = BINDING_VOLUMETRIC_EMISSIVE_SURFELS)
+buffer EmissiveSurfels_BT
+{
+    uint count;
+    vec4 emissiveSurfels[];
+};
+
+#define EMISSIVE_SURFEL_STRIDE 3
+vec4 emissiveSurfelPosArea( uint i )
+{
+    return emissiveSurfels[ EMISSIVE_SURFEL_STRIDE * i + 0 ];
+}
+vec4 emissiveSurfelNormal( uint i )
+{
+    return emissiveSurfels[ EMISSIVE_SURFEL_STRIDE * i + 1 ];
+}
+vec4 emissiveSurfelRadiance( uint i )
+{
+    return emissiveSurfels[ EMISSIVE_SURFEL_STRIDE * i + 2 ];
+}
 #endif
 #endif
 

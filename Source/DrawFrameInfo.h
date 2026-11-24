@@ -320,6 +320,7 @@ namespace detail
             .fallbackSourceColor     = { 0, 0, 0 },
             .fallbackSourceDirection = { 0, -1, 0 },
             .lightMultiplier         = 1.0f,
+            .emissiveMult            = 1.0f,
         };
     };
 

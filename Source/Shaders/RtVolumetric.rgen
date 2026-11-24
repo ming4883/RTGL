@@ -108,54 +108,14 @@ void main()
     }
 
     vec3 lighting = globalUniform.volumeAmbient.rgb;
-    vec3 radiance = vec3( 0.0 );
 
-#if ILLUMINATION_VOLUME
-    if( globalUniform.illumVolumeEnable != 0 )
-    {
-        vec3 radiance_Prev = imageLoad( g_illuminationVolume, cell ).rgb;
-        if( any( isnan( radiance_Prev ) ) || any( isinf( radiance_Prev ) ) )
-        {
-            radiance_Prev = vec3( 0 );
-        }
-
-        uint seed =
-            getRandomSeed( ivec2( cell.x + cell.z, cell.y + 19 * cell.z ), globalUniform.frameId );
-
-        // TODO: processDirectIllumination without normals
-        vec3 n = safeNormalize2( toviewer, vec3( 0, 1, 0 ) );
-
-        Surface s;
-        {
-            s.position        = center;
-            s.instCustomIndex = 0;
-            s.roughness       = 1.0;
-            s.normal          = n;
-            s.albedo          = vec3( 1.0 );
-            s.isSky           = false;
-            s.specularColor   = vec3( 0.04 );
-            s.toViewerDir     = toviewer;
-        }
-
-        vec3 tolight = vec3( 0, 1, 0 );
-
-        radiance += processDirectIllumination( seed, s, 0, tolight ) * 4 * M_PI;
-        radiance = mix( radiance_Prev, radiance, 0.05 );
-
-
-        lighting += globalUniform.volumeLightMult * radiance *
-                    phaseFunction_Schlick( tolight, toviewer, globalUniform.volumeAsymmetry );
-    }
-    else
-#endif
+    // Single-light volumetric path (dynamic / portal-selected light). Kept
+    // alongside the emissive injection so dynamic lights still affect fog.
     {
         vec3 lightdir;
-        radiance += traceDirectIllumination_SpecificLight( center, lightdir );
+        vec3 radiance = traceDirectIllumination_SpecificLight( center, lightdir );
 
-        // Firefly fix: this is the ACTIVE volumetric path (ILLUMINATION_VOLUME
-        // is 0). It had no radiance clamp at all, unlike direct/indirect which
-        // clamp at the shading point, so one saturated light sample becomes a
-        // bright fog cell.
+        // Firefly fix: clamp at the shading point, unlike direct/indirect.
         if( globalUniform.clampDirect > 0.0 )
         {
             radiance = clampOutputRadiance( radiance, globalUniform.clampDirect );
@@ -165,17 +125,27 @@ void main()
                     phaseFunction_Schlick( -lightdir, toviewer, globalUniform.volumeAsymmetry );
     }
 
+#if ILLUMINATION_VOLUME
+    // Emissive-surface injection. g_illuminationVolume is written by
+    // CmEmissiveInject.comp (per-froxel, phase-weighted in-scatter from all
+    // static emissive surfels) and is READ-ONLY here. No fake normal, no
+    // ReSTIR single-light sampling, no temporal mix / write-back.
+    if( globalUniform.illumVolumeEnable != 0 )
+    {
+        vec3 inScatter = imageLoad( g_illuminationVolume, cell ).rgb;
+        if( any( isnan( inScatter ) ) || any( isinf( inScatter ) ) )
+        {
+            inScatter = vec3( 0 );
+        }
+        // Emissive fog intensity is controlled independently by
+        // rt_volume_emissive_mult (-> globalUniform.volumeEmissiveMult),
+        // decoupled from the single dynamic light's rt_volume_lightMult.
+        lighting += globalUniform.volumeEmissiveMult * inScatter;
+    }
+#endif
 
     float scattering = globalUniform.volumeScattering * 0.001;
     float absorbtion = 0.0;
 
-
     imageStore( g_volumetric, cell, vec4( lighting * scattering, scattering + absorbtion ) );
-
-#if ILLUMINATION_VOLUME
-    if( globalUniform.illumVolumeEnable != 0 )
-    {
-        imageStore( g_illuminationVolume, cell, vec4( radiance, 0.0 ) );
-    }
-#endif
 }

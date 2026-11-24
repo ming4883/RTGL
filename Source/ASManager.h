@@ -106,6 +106,7 @@ public:
 
     VkDescriptorSet GetBuffersDescSet( uint32_t frameIndex ) const;
     VkDescriptorSet GetTLASDescSet( uint32_t frameIndex ) const;
+    uint32_t        GetGeometryInstanceCount( uint32_t frameIndex ) const;
 
     VkDescriptorSetLayout GetBuffersDescSetLayout() const;
     VkDescriptorSetLayout GetTLASDescSetLayout() const;

@@ -112,6 +112,13 @@ private:
     bool needDescSetUpdate[ MAX_FRAMES_IN_FLIGHT ];
 
     std::vector< uint8_t > lightstyles;
+
+    // P7: uniqueID of the dynamic light tagged RG_LIGHT_ADDITIONAL_VOLUMETRIC
+    // during this frame's Add() calls. dhewm3 uploads all its lights as
+    // dynamic (isStatic=false), so staticLights stays empty and the original
+    // TryGetVolumetricLight() (which only scans staticLights) can never see
+    // the tag. This member bridges that gap. Reset in PrepareForFrame.
+    std::optional< uint64_t > dynamicVolumetricLightID;
 };
 
 }
