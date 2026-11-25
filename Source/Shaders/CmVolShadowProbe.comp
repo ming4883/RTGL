@@ -1,28 +1,49 @@
-// Copyright (c) 2022-2026 RTGL1 (P0 scaffolding)
+// Copyright (c) 2022-2026 RTGL1
 //
-// CmVolShadowProbe.comp -- P0 scaffolding for the all-light volumetric fog
-// upgrade. This stage exists ONLY to prove that the new descriptor plumbing
-// compiles and links end-to-end:
-//   * DESC_SET_LIGHT_SOURCES : lightSources[] is bound and readable
-//   * push constant          : light count / frame index reach the shader
-//   * shadow-map 2D array    : a compute-writable storage image is bound
+// CmVolShadowProbe.comp -- P2: per-light low-resolution shadow map for the
+// all-light volumetric fog upgrade.
 //
-// P0 does NOT dispatch this pipeline and does NOT trace any rays. It writes a
-// deterministic probe value (light index encoded as a distance) into one layer
-// so a future P2 can be verified with a single RenderDoc read. No visual or
-// runtime behaviour changes: the volumetric fog stays exactly as it was.
+// For each scene light we trace ONE small (VOL_SHADOW_MAP_SIZE^2) shadow map per
+// frame. Each texel of a light's 2D-array layer corresponds to a world-space
+// direction via an octahedral map (oct_to_vec3 in Utils.h). A single
+// rayQueryEXT from the light origin along that direction finds the nearest
+// opaque occluder; we store its distance in r32f (MAX_RAY_LENGTH on a miss).
+// P3 will project each froxel center into that light's octahedral map and
+// compare d_froxel < d_occluder to decide visibility (V), replacing P1's
+// "V = 1.0" leaking placeholder.
 //
-// P2 will replace main() with a real per-light rayQueryEXT octahedral / spot
-// shadow map; P1/P3 will add the inject-side lookup. The octahedral helpers
-// vec3_to_oct / oct_to_vec3 already live in Utils.h (included by
-// ShaderCommonGLSLFunc.h).
-
+// This is a TRACE-ONLY stage: it writes the shadow map, does not read it and
+// does not change the picture. Gated by rt_volume_allLights (>0) on the CPU
+// side and skipped entirely when the device lacks ray-query support.
+//
+// Set layout (must match volShadowProbePipelineLayout in Volumetric.cpp):
+//   set 0 = volumetric (binding BINDING_VOLUMETRIC_SHADOW_MAP = storage image)
+//   set 1 = global uniform
+//   set 2 = light sources (lightSources[])
+//   set 3 = TLAS (accelerationStructureEXT)
 #version 460
+
+#extension GL_EXT_ray_query : require
 
 #define DESC_SET_VOLUMETRIC     0
 #define DESC_SET_GLOBAL_UNIFORM 1
 #define DESC_SET_LIGHT_SOURCES  2
+#define DESC_SET_TLAS           3
+// LIGHT_SAMPLE_METHOD_* normally live in RaygenCommon.h (which needs
+// GL_EXT_ray_tracing + many descriptor sets). Light.h only compares against
+// LIGHT_SAMPLE_METHOD_INDIR; define the minimal set here so this plain compute
+// shader can include Light.h without the ray-tracing machinery (same as
+// CmEmissiveInject.comp in P1).
+#define LIGHT_SAMPLE_METHOD_NONE      0
+#define LIGHT_SAMPLE_METHOD_DIRECT    1
+#define LIGHT_SAMPLE_METHOD_INDIR     2
+#define LIGHT_SAMPLE_METHOD_GRADIENTS 3
+#define LIGHT_SAMPLE_METHOD_INITIAL   4
+#define LIGHT_SAMPLE_METHOD_VOLUME    5
+#define LIGHT_SAMPLE_METHOD           ( LIGHT_SAMPLE_METHOD_VOLUME )
 #include "ShaderCommonGLSLFunc.h"
+#include "Random.h"
+#include "Light.h"
 
 layout( local_size_x = COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X,
         local_size_y = COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y,
@@ -30,16 +51,57 @@ layout( local_size_x = COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X,
 
 // Per-light low-resolution shadow map: one VOL_SHADOW_MAP_SIZE^2 layer per
 // light. r32f stores the nearest occluder distance along that texel's
-// direction (P2); in P0 we only store a deterministic probe value.
+// direction.
 layout( set = DESC_SET_VOLUMETRIC,
         binding = BINDING_VOLUMETRIC_SHADOW_MAP,
         r32f ) uniform image2DArray g_volShadowMap;
+
+layout( set = DESC_SET_TLAS, binding = BINDING_ACCELERATION_STRUCTURE_MAIN ) uniform
+    accelerationStructureEXT g_topLevelAS;
 
 layout( push_constant ) uniform VolShadowProbePush_BT
 {
     uint lightCount;
     uint frameIndex;
 } push;
+
+// World-space direction for a texel in a light's octahedral shadow-map layer.
+vec3 shadowTexelToDirection( ivec2 texel )
+{
+    // [0,1]^2 with a half-texel offset at cell centers.
+    vec2 uv = ( vec2( texel ) + 0.5 ) / float( VOL_SHADOW_MAP_SIZE );
+    vec2 oct = uv * 2.0 - 1.0;
+    return oct_to_vec3( oct );
+}
+
+// Nearest opaque occluder distance along a ray, or MAX_RAY_LENGTH on a miss.
+// Mirrors the proven Fluid_Particles.comp ray-query pattern: opaque-only rays
+// skip any-hit shaders, so a single ProceedEXT yields the closest committed
+// triangle. (Do NOT use TerminateOnFirstHitEXT: it culls back faces.)
+float traceOccluderDistance( vec3 origin, vec3 direction )
+{
+    rayQueryEXT rayQuery;
+
+    rayQueryInitializeEXT( rayQuery,
+                           g_topLevelAS,
+                           gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT,
+                           globalUniform.rayCullMaskWorld_Shadow |
+                               INSTANCE_MASK_FIRST_PERSON_VIEWER,
+                           origin,
+                           0.0,
+                           direction,
+                           MAX_RAY_LENGTH );
+
+    rayQueryProceedEXT( rayQuery );
+
+    if( rayQueryGetIntersectionTypeEXT( rayQuery, true ) ==
+        gl_RayQueryCommittedIntersectionTriangleEXT )
+    {
+        return rayQueryGetIntersectionTEXT( rayQuery, true );
+    }
+
+    return MAX_RAY_LENGTH;
+}
 
 void main()
 {
@@ -52,21 +114,37 @@ void main()
         return;
     }
 
-    // Prove lightSources[] is reachable without dereferencing a real light's
-    // decoded fields (P2 will need those). Reading .lightType is enough to keep
-    // the binding live and let glslc validate the descriptor.
-    uint lt = 0u;
-    if( gid.z < int( push.lightCount ) )
+    const vec3 direction = shadowTexelToDirection( gid.xy );
+
+    // Recover the light origin from its encoded representation. Regular lights
+    // live at [LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET, +lightCount). Each layer z
+    // maps to regular light z (the directional light at index 0 has no finite
+    // point origin and is handled in the raygen / P3, not here).
+    vec3  origin  = vec3( 0.0 );
+    bool  isPoint = false;
     {
-        lt = lightSources[ gid.z ].lightType;
+        const uint lightIndex = LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET + uint( gid.z );
+        const ShLightEncoded enc = lightSources[ lightIndex ];
+
+        if( enc.lightType == LIGHT_TYPE_SPHERE )
+        {
+            origin  = decodeAsSphereLight( enc ).center;
+            isPoint = true;
+        }
+        else if( enc.lightType == LIGHT_TYPE_SPOT )
+        {
+            origin  = decodeAsSpotLight( enc ).center;
+            isPoint = true;
+        }
+        // Directional / triangle lights have no finite point origin: leave
+        // the layer as MAX_RAY_LENGTH (they are handled in the raygen / P3).
     }
 
-    // Deterministic, finite probe value: encodes the layer index and light type
-    // so a future capture can confirm both the image write and the light read.
-    // P2 replaces this with rayQueryEXT against the TLAS and stores the real
-    // nearest-hit distance (or MAX_RAY_LENGTH on a miss).
-    float probe = float( gid.z ) + float( lt ) * 0.001f +
-                  float( gid.x * VOL_SHADOW_MAP_SIZE + gid.y ) * 1e-6f;
+    float dist = MAX_RAY_LENGTH;
+    if( isPoint )
+    {
+        dist = traceOccluderDistance( origin, direction );
+    }
 
-    imageStore( g_volShadowMap, gid, vec4( probe, 0.0, 0.0, 0.0 ) );
+    imageStore( g_volShadowMap, gid, vec4( dist, 0.0, 0.0, 0.0 ) );
 }

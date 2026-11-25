@@ -712,6 +712,15 @@ auto RTGL1::VulkanDevice::Render( VkCommandBuffer& cmd, const RgDrawFrameInfo& d
         pathTracer->CalculateInitialReservoirs( params );
         pathTracer->TraceDirectllumination( params );
         pathTracer->TraceIndirectllumination( params );
+        // P2: trace the per-light low-res shadow map before the inject pass
+        // consumes it (P3). No-op unless ray-query + all-light gate are on.
+        volumetric->TraceVolShadowMap(
+            cmd,
+            frameIndex,
+            *uniform,
+            scene->GetASManager()->GetTLASDescSet( frameIndex ),
+            lightManager->GetDescSet( frameIndex ),
+            lightManager->GetLightCount() );
         volumetric->InjectEmissive(
             cmd,
             frameIndex,

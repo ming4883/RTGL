@@ -71,7 +71,7 @@ static ShaderModuleDefinition G_SHADERS[] =
     { "CEmissiveSurfelBuild",       "CmEmissiveSurfelBuild.comp.spv"        },
     { "CEmissiveInject",            "CmEmissiveInject.comp.spv"             },
     // P0 scaffolding for all-light volumetric fog: not dispatched yet.
-    { "CVolShadowProbe",            "CmVolShadowProbe.comp.spv"             },
+    { "CVolShadowProbe",            "CmVolShadowProbe.comp.spv"             , USES_RAY_QUERY_OR_POSITION_FETCH },
     { "Fluid_Generate",             "Fluid_Generate.comp.spv"               },
     { "Fluid_Particles",            "Fluid_Particles.comp.spv"              , USES_RAY_QUERY_OR_POSITION_FETCH },
     { "Fluid_VisualizeVert",        "Fluid_Visualize.vert.spv"              },

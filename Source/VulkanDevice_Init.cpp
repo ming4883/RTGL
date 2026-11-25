@@ -405,7 +405,9 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         *blueNoise,
         *framebuffers,
         scene->GetASManager()->GetBuffersDescSetLayout(),
-        lightManager->GetDescSetLayout() );
+        lightManager->GetDescSetLayout(),
+        scene->GetASManager()->GetTLASDescSetLayout(),
+        m_supportsRayQueryAndPositionFetch );
 
     rasterizer = std::make_shared< Rasterizer >( 
         device,

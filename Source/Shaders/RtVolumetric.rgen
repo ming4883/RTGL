@@ -109,8 +109,27 @@ void main()
 
     vec3 lighting = globalUniform.volumeAmbient.rgb;
 
-    // Single-light volumetric path (dynamic / portal-selected light). Kept
-    // alongside the emissive injection so dynamic lights still affect fog.
+    // P4 convergence: illumVolume is the single source of in-scatter.
+    //
+    // When all-light injection is active (rt_volume_allLights 1 AND
+    // rt_volume_emissive 1), CmEmissiveInject.comp has already written
+    // EVERY light (including the formerly-selected volumetric light) into
+    // g_illuminationVolume with proper P2/P3 shadow-map visibility.
+    // Keeping the legacy single-light traceShadowRay path would (a)
+    // double-count that selected light and (b) still pay ~901,120
+    // shadow rays per frame. In that mode the raygen degrades to
+    // READ-ONLY: ambient + illumVolume only.
+    //
+    // When all-light injection is OFF (rt_volume_allLights 0), or
+    // illumVolume is disabled (rt_volume_emissive 0), the single-light
+    // path is kept as an OPTIONAL FALLBACK so the classic portal-selected
+    // light shaft still works and rt_volume_allLights is a clean A/B
+    // switch. The CPU selection chain (rt_volumetric_select /
+    // volumeLightSourceIndex / TryGetVolumetricLight) is therefore
+    // RETAINED as fallback infrastructure, not deleted.
+    const bool allLightFogActive = ( globalUniform.illumVolumeEnable != 0 ) &&
+                                   ( globalUniform.volumeAllLightsMult > 0.0 );
+    if( !allLightFogActive )
     {
         vec3 lightdir;
         vec3 radiance = traceDirectIllumination_SpecificLight( center, lightdir );
@@ -126,10 +145,14 @@ void main()
     }
 
 #if ILLUMINATION_VOLUME
-    // Emissive-surface injection. g_illuminationVolume is written by
-    // CmEmissiveInject.comp (per-froxel, phase-weighted in-scatter from all
-    // static emissive surfels) and is READ-ONLY here. No fake normal, no
-    // ReSTIR single-light sampling, no temporal mix / write-back.
+    // P4: g_illuminationVolume is now the PRIMARY in-scatter accumulator.
+    // CmEmissiveInject.comp writes it (per-froxel): emissive surfels baked
+    // with volumeEmissiveMult + ALL scene lights baked with
+    // volumeAllLightsMult and P2/P3 shadow-map visibility. The raygen is
+    // READ-ONLY here; when allLightFogActive is true the legacy
+    // single-light path above is skipped, so this read is the sole source
+    // of dynamic-light in-scatter (no ReSTIR sampling, no temporal
+    // write-back). No fake normal.
     if( globalUniform.illumVolumeEnable != 0 )
     {
         vec3 inScatter = imageLoad( g_illuminationVolume, cell ).rgb;

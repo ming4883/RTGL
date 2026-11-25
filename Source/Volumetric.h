@@ -43,7 +43,9 @@ public:
                 const BlueNoise&      rnd,
                 const Framebuffers&   framebuffers,
                 VkDescriptorSetLayout vertexDataDescSetLayout,
-                VkDescriptorSetLayout lightSourcesDescSetLayout );
+                VkDescriptorSetLayout lightSourcesDescSetLayout,
+                VkDescriptorSetLayout tlasDescSetLayout,
+                bool                  supportsRayQueryAndPositionFetch );
     ~Volumetric() override;
 
     Volumetric( const Volumetric& other )                = delete;
@@ -71,6 +73,15 @@ public:
                          VkDescriptorSet      lightSourcesDescSet,
                          uint32_t             geometryInstanceCount );
 
+    // P2: trace one low-res octahedral shadow map per scene light into
+    // g_volShadowMap (rayQueryEXT). Must run before InjectEmissive().
+    void TraceVolShadowMap( VkCommandBuffer      cmd,
+                            uint32_t             frameIndex,
+                            const GlobalUniform& uniform,
+                            VkDescriptorSet      tlasDescSet,
+                            VkDescriptorSet      lightSourcesDescSet,
+                            uint32_t             lightCount );
+
     void OnShaderReload( const ShaderManager* shaderManager ) override;
 
 private:
@@ -85,7 +96,8 @@ private:
                                 const BlueNoise&     rnd,
                                 const Framebuffers&  framebuffers,
                                 VkDescriptorSetLayout vertexDataDescSetLayout,
-                                VkDescriptorSetLayout lightSourcesDescSetLayout );
+                                VkDescriptorSetLayout lightSourcesDescSetLayout,
+                                VkDescriptorSetLayout tlasDescSetLayout );
     void CreatePipelines( const ShaderManager& shaderManager );
     void DestroyPipelines();
 
@@ -126,9 +138,11 @@ private:
     VkPipeline       surfelBuildPipeline{ VK_NULL_HANDLE };
     VkPipelineLayout emissiveInjectPipelineLayout{ VK_NULL_HANDLE };
     VkPipeline       emissiveInjectPipeline{ VK_NULL_HANDLE };
-    // P0: registered + compiled, never dispatched.
+    // P2: compiled + dispatched when ray-query support and the all-light
+    // gate are both on. The pipeline is null when ray queries are unsupported.
     VkPipelineLayout volShadowProbePipelineLayout{ VK_NULL_HANDLE };
     VkPipeline       volShadowProbePipeline{ VK_NULL_HANDLE };
+    bool              supportsRayQueryAndPositionFetch{ false };
 #endif
 };
 }

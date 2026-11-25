@@ -42,8 +42,11 @@ RTGL1::Volumetric::Volumetric( VkDevice              _device,
                                const BlueNoise&      _rnd,
                                const Framebuffers&   _framebuffers,
                                VkDescriptorSetLayout _vertexDataDescSetLayout,
-                               VkDescriptorSetLayout _lightSourcesDescSetLayout )
+                               VkDescriptorSetLayout _lightSourcesDescSetLayout,
+                               VkDescriptorSetLayout _tlasDescSetLayout,
+                               bool                  _supportsRayQueryAndPositionFetch )
     : device( _device )
+    , supportsRayQueryAndPositionFetch( _supportsRayQueryAndPositionFetch )
 {
     CreateSampler();
     CreateImages( _cmdManager, _allocator );
@@ -61,7 +64,8 @@ RTGL1::Volumetric::Volumetric( VkDevice              _device,
     CreateDescriptors();
     UpdateDescriptors();
     CreatePipelineLayouts(
-        _uniform, _rnd, _framebuffers, _vertexDataDescSetLayout, _lightSourcesDescSetLayout );
+        _uniform, _rnd, _framebuffers, _vertexDataDescSetLayout,
+        _lightSourcesDescSetLayout, _tlasDescSetLayout );
     CreatePipelines( _shaderManager );
 }
 
@@ -423,12 +427,45 @@ void RTGL1::Volumetric::CreateVolShadowMapImage( CommandBufferManager& cmdManage
     SET_DEBUG_NAME( device, volShadowMapStorageView, VK_OBJECT_TYPE_IMAGE_VIEW,
                     "Vol Shadow Map (storage)" );
 
+    // P3: initialize EVERY layer to MAX_RAY_LENGTH (a ray "miss").
+    // CmVolShadowProbe overwrites the active layers each frame on
+    // ray-query devices, but on a device WITHOUT ray-query support the
+    // trace pass never runs: the inject pass must then read
+    // MAX_RAY_LENGTH everywhere and fall back to V = 1 (the P1 leaking
+    // baseline) instead of undefined image contents. A full-array
+    // range is also a fix over P0, whose barrier only covered layer 0.
+    VkImageSubresourceRange fullRange = {
+        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel   = 0,
+        .levelCount     = 1,
+        .baseArrayLayer = 0,
+        .layerCount     = VOL_SHADOW_MAP_MAX_LIGHTS,
+    };
+
     Utils::BarrierImage( cmd,
                          volShadowMap.image,
                          0,
-                         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                         VK_ACCESS_TRANSFER_WRITE_BIT,
                          VK_IMAGE_LAYOUT_UNDEFINED,
-                         VK_IMAGE_LAYOUT_GENERAL );
+                         VK_IMAGE_LAYOUT_GENERAL,
+                         fullRange );
+
+    VkClearColorValue clear    = {};
+    clear.float32[ 0 ]        = float( MAX_RAY_LENGTH );
+    vkCmdClearColorImage( cmd,
+                          volShadowMap.image,
+                          VK_IMAGE_LAYOUT_GENERAL,
+                          &clear,
+                          1,
+                          &fullRange );
+
+    Utils::BarrierImage( cmd,
+                         volShadowMap.image,
+                         VK_ACCESS_TRANSFER_WRITE_BIT,
+                         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                         VK_IMAGE_LAYOUT_GENERAL,
+                         VK_IMAGE_LAYOUT_GENERAL,
+                         fullRange );
 
     cmdManager.Submit( cmd );
     cmdManager.WaitGraphicsIdle();
@@ -709,7 +746,8 @@ void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
                                                const BlueNoise&     rnd,
                                 const Framebuffers&  framebuffers,
                                 VkDescriptorSetLayout vertexDataDescSetLayout,
-                                VkDescriptorSetLayout lightSourcesDescSetLayout )
+                                VkDescriptorSetLayout lightSourcesDescSetLayout,
+                                VkDescriptorSetLayout tlasDescSetLayout )
 {
     {
         VkDescriptorSetLayout sets[] = {
@@ -808,14 +846,15 @@ void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
         VkResult r = vkCreatePipelineLayout( device, &info, nullptr, &emissiveInjectPipelineLayout );
         VK_CHECKERROR( r );
     }
-    // P0: CVolShadowProbe layout. Set 0 = volumetric (binding 6 = shadow
-    // map), set 1 = global uniform, set 2 = light sources. Push = lightCount
-    // + frameIndex. Never dispatched in P0.
+    // P2: CVolShadowProbe layout. set 0 = volumetric (shadow map storage),
+    // set 1 = global uniform, set 2 = light sources, set 3 = TLAS
+    // (rayQueryEXT). Push = lightCount + frameIndex.
     {
         VkDescriptorSetLayout sets[] = {
             this->GetDescSetLayout(),
             uniform.GetDescSetLayout(),
             lightSourcesDescSetLayout,
+            tlasDescSetLayout,
         };
         VkPushConstantRange push = {
             .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
@@ -900,6 +939,12 @@ void RTGL1::Volumetric::CreatePipelines( const ShaderManager& shaderManager )
             device, VK_NULL_HANDLE, 1, &info, nullptr, &emissiveInjectPipeline );
         VK_CHECKERROR( r );
     }
+    // P2: the shadow-map shader needs ray-query support. ShaderManager skips
+    // it entirely on incapable devices (GetModuleStage == 0), so leave the
+    // pipeline null there; TraceVolShadowMap then becomes a no-op.
+    volShadowProbePipeline = VK_NULL_HANDLE;
+    if( supportsRayQueryAndPositionFetch &&
+        shaderManager.GetModuleStage( "CVolShadowProbe" ) == VK_SHADER_STAGE_COMPUTE_BIT )
     {
         VkComputePipelineCreateInfo info = {
             .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -929,6 +974,129 @@ void RTGL1::Volumetric::DestroyPipelines()
     emissiveInjectPipeline = VK_NULL_HANDLE;
     vkDestroyPipeline( device, volShadowProbePipeline, nullptr );
     volShadowProbePipeline = VK_NULL_HANDLE;
+#endif
+}
+
+
+void RTGL1::Volumetric::TraceVolShadowMap( VkCommandBuffer      cmd,
+                                           uint32_t             frameIndex,
+                                           const GlobalUniform& uniform,
+                                           VkDescriptorSet      tlasDescSet,
+                                           VkDescriptorSet      lightSourcesDescSet,
+                                           uint32_t             lightCount )
+{
+#if ILLUMINATION_VOLUME
+    // P2: only trace when the all-light fog path is actually enabled. On a
+    // device without ray-query support the pipeline stays null and this is a
+    // pure no-op (the P1 leaking baseline remains in effect).
+    if( !supportsRayQueryAndPositionFetch || volShadowProbePipeline == VK_NULL_HANDLE ||
+        uniform.GetData()->volumeEnableType != VOLUME_ENABLE_VOLUMETRIC ||
+        uniform.GetData()->volumeAllLightsMult <= 0.0f || lightCount == 0 )
+    {
+        return;
+    }
+
+    CmdLabel label( cmd, "Volumetric all-light shadow map" );
+
+    const uint32_t layers = std::min( lightCount,
+                                      uint32_t( VOL_SHADOW_MAP_MAX_LIGHTS ) );
+
+    // The shader writes every texel of every active layer, so no clear is
+    // needed; a compute write -> compute write barrier keeps ordering with the
+    // previous frame's shadow-map reads (P3 will add the read there).
+    {
+        VkImageMemoryBarrier2KHR b = {
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR,
+            .pNext            = nullptr,
+            .srcStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .srcAccessMask    = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT,
+            .dstStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .dstAccessMask    = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .oldLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .image            = volShadowMap.image,
+            .subresourceRange = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                                  .baseMipLevel   = 0,
+                                  .levelCount     = 1,
+                                  .baseArrayLayer = 0,
+                                  .layerCount     = VOL_SHADOW_MAP_MAX_LIGHTS },
+        };
+        VkDependencyInfoKHR info = {
+            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers    = &b,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+    }
+
+    {
+        vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, volShadowProbePipeline );
+        VkDescriptorSet sets[] = {
+            this->GetDescSet( frameIndex ),
+            uniform.GetDescSet( frameIndex ),
+            lightSourcesDescSet,
+            tlasDescSet,
+        };
+        vkCmdBindDescriptorSets( cmd,
+                                 VK_PIPELINE_BIND_POINT_COMPUTE,
+                                 volShadowProbePipelineLayout,
+                                 0,
+                                 std::size( sets ),
+                                 sets,
+                                 0,
+                                 nullptr );
+
+        struct Push
+        {
+            uint32_t lightCount;
+            uint32_t frameIndex;
+        } push = { layers, frameIndex };
+        vkCmdPushConstants( cmd,
+                            volShadowProbePipelineLayout,
+                            VK_SHADER_STAGE_COMPUTE_BIT,
+                            0,
+                            sizeof( push ),
+                            &push );
+
+        vkCmdDispatch( cmd,
+                       Utils::GetWorkGroupCount( uint32_t( VOL_SHADOW_MAP_SIZE ),
+                                                 uint32_t( COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X ) ),
+                       Utils::GetWorkGroupCount( uint32_t( VOL_SHADOW_MAP_SIZE ),
+                                                 uint32_t( COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y ) ),
+                       layers );
+    }
+
+    // P3 will read this image in InjectEmissive; make the writes visible to a
+    // following compute-shader read. (GENERAL layout throughout.)
+    {
+        VkImageMemoryBarrier2KHR b = {
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR,
+            .pNext            = nullptr,
+            .srcStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+            .srcAccessMask    = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR |
+                                VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+            .dstAccessMask    = VK_ACCESS_2_SHADER_READ_BIT,
+            .oldLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = 0,
+            .dstQueueFamilyIndex = 0,
+            .image            = volShadowMap.image,
+            .subresourceRange = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                                  .baseMipLevel   = 0,
+                                  .levelCount     = 1,
+                                  .baseArrayLayer = 0,
+                                  .layerCount     = VOL_SHADOW_MAP_MAX_LIGHTS },
+        };
+        VkDependencyInfoKHR info = {
+            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+            .imageMemoryBarrierCount = 1,
+            .pImageMemoryBarriers    = &b,
+        };
+        svkCmdPipelineBarrier2KHR( cmd, &info );
+    }
 #endif
 }
 
