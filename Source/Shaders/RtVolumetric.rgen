@@ -137,10 +137,11 @@ void main()
         {
             inScatter = vec3( 0 );
         }
-        // Emissive fog intensity is controlled independently by
-        // rt_volume_emissive_mult (-> globalUniform.volumeEmissiveMult),
-        // decoupled from the single dynamic light's rt_volume_lightMult.
-        lighting += globalUniform.volumeEmissiveMult * inScatter;
+        // P1: emissive (volumeEmissiveMult) and all-light
+        // (volumeAllLightsMult) contributions are baked into the illumination
+        // volume by CmEmissiveInject.comp, each with its own independent
+        // multiplier. Read the combined image with no extra scaling.
+        lighting += inScatter;
     }
 #endif
 

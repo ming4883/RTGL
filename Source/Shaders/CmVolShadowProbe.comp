@@ -1,0 +1,72 @@
+// Copyright (c) 2022-2026 RTGL1 (P0 scaffolding)
+//
+// CmVolShadowProbe.comp -- P0 scaffolding for the all-light volumetric fog
+// upgrade. This stage exists ONLY to prove that the new descriptor plumbing
+// compiles and links end-to-end:
+//   * DESC_SET_LIGHT_SOURCES : lightSources[] is bound and readable
+//   * push constant          : light count / frame index reach the shader
+//   * shadow-map 2D array    : a compute-writable storage image is bound
+//
+// P0 does NOT dispatch this pipeline and does NOT trace any rays. It writes a
+// deterministic probe value (light index encoded as a distance) into one layer
+// so a future P2 can be verified with a single RenderDoc read. No visual or
+// runtime behaviour changes: the volumetric fog stays exactly as it was.
+//
+// P2 will replace main() with a real per-light rayQueryEXT octahedral / spot
+// shadow map; P1/P3 will add the inject-side lookup. The octahedral helpers
+// vec3_to_oct / oct_to_vec3 already live in Utils.h (included by
+// ShaderCommonGLSLFunc.h).
+
+#version 460
+
+#define DESC_SET_VOLUMETRIC     0
+#define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_LIGHT_SOURCES  2
+#include "ShaderCommonGLSLFunc.h"
+
+layout( local_size_x = COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X,
+        local_size_y = COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y,
+        local_size_z = 1 ) in;
+
+// Per-light low-resolution shadow map: one VOL_SHADOW_MAP_SIZE^2 layer per
+// light. r32f stores the nearest occluder distance along that texel's
+// direction (P2); in P0 we only store a deterministic probe value.
+layout( set = DESC_SET_VOLUMETRIC,
+        binding = BINDING_VOLUMETRIC_SHADOW_MAP,
+        r32f ) uniform image2DArray g_volShadowMap;
+
+layout( push_constant ) uniform VolShadowProbePush_BT
+{
+    uint lightCount;
+    uint frameIndex;
+} push;
+
+void main()
+{
+    const ivec3 gid = ivec3( gl_GlobalInvocationID.xyz );
+
+    // Bounds guard: XY = shadow map texels, Z = light index (layer).
+    if( gid.x >= VOL_SHADOW_MAP_SIZE || gid.y >= VOL_SHADOW_MAP_SIZE ||
+        gid.z >= int( min( push.lightCount, VOL_SHADOW_MAP_MAX_LIGHTS ) ) )
+    {
+        return;
+    }
+
+    // Prove lightSources[] is reachable without dereferencing a real light's
+    // decoded fields (P2 will need those). Reading .lightType is enough to keep
+    // the binding live and let glslc validate the descriptor.
+    uint lt = 0u;
+    if( gid.z < int( push.lightCount ) )
+    {
+        lt = lightSources[ gid.z ].lightType;
+    }
+
+    // Deterministic, finite probe value: encodes the layer index and light type
+    // so a future capture can confirm both the image write and the light read.
+    // P2 replaces this with rayQueryEXT against the TLAS and stores the real
+    // nearest-hit distance (or MAX_RAY_LENGTH on a miss).
+    float probe = float( gid.z ) + float( lt ) * 0.001f +
+                  float( gid.x * VOL_SHADOW_MAP_SIZE + gid.y ) * 1e-6f;
+
+    imageStore( g_volShadowMap, gid, vec4( probe, 0.0, 0.0, 0.0 ) );
+}

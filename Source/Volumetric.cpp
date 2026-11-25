@@ -41,11 +41,15 @@ RTGL1::Volumetric::Volumetric( VkDevice              _device,
                                const GlobalUniform&  _uniform,
                                const BlueNoise&      _rnd,
                                const Framebuffers&   _framebuffers,
-                               VkDescriptorSetLayout _vertexDataDescSetLayout )
+                               VkDescriptorSetLayout _vertexDataDescSetLayout,
+                               VkDescriptorSetLayout _lightSourcesDescSetLayout )
     : device( _device )
 {
     CreateSampler();
     CreateImages( _cmdManager, _allocator );
+#if ILLUMINATION_VOLUME
+    CreateVolShadowMapImage( _cmdManager, _allocator );
+#endif
 #if ILLUMINATION_VOLUME
     emissiveSurfels.Init(
         _allocator,
@@ -56,7 +60,8 @@ RTGL1::Volumetric::Volumetric( VkDevice              _device,
 #endif
     CreateDescriptors();
     UpdateDescriptors();
-    CreatePipelineLayouts( _uniform, _rnd, _framebuffers, _vertexDataDescSetLayout );
+    CreatePipelineLayouts(
+        _uniform, _rnd, _framebuffers, _vertexDataDescSetLayout, _lightSourcesDescSetLayout );
     CreatePipelines( _shaderManager );
 }
 
@@ -76,8 +81,13 @@ RTGL1::Volumetric::~Volumetric()
     vkDestroyImageView( device, illumination.view, nullptr );
     MemoryAllocator::FreeDedicated( device, illumination.memory );
     emissiveSurfels.Destroy();
+    vkDestroyImageView( device, volShadowMapStorageView, nullptr );
+    vkDestroyImageView( device, volShadowMap.view, nullptr );
+    vkDestroyImage( device, volShadowMap.image, nullptr );
+    MemoryAllocator::FreeDedicated( device, volShadowMap.memory );
     vkDestroyPipelineLayout( device, surfelBuildPipelineLayout, nullptr );
     vkDestroyPipelineLayout( device, emissiveInjectPipelineLayout, nullptr );
+    vkDestroyPipelineLayout( device, volShadowProbePipelineLayout, nullptr );
 #endif
     vkDestroyPipelineLayout( device, processPipelineLayout, nullptr );
     vkDestroyPipelineLayout( device, accumPipelineLayout, nullptr );
@@ -353,6 +363,78 @@ void RTGL1::Volumetric::CreateImages( CommandBufferManager& cmdManager, MemoryAl
     cmdManager.WaitGraphicsIdle();
 }
 
+#if ILLUMINATION_VOLUME
+void RTGL1::Volumetric::CreateVolShadowMapImage( CommandBufferManager& cmdManager,
+                                                  MemoryAllocator&      allocator )
+{
+    // P0: a 2D array image, one VOL_SHADOW_MAP_SIZE^2 r32f layer per light.
+    // Two views: storage (compute writes in P2) and sampled (inject reads in
+    // P1/P3). Nothing dispatches against it in P0.
+    VkCommandBuffer cmd = cmdManager.StartGraphicsCmd();
+
+    VkImageCreateInfo info = {
+        .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType     = VK_IMAGE_TYPE_2D,
+        .format        = VK_FORMAT_R32_SFLOAT,
+        .extent        = { .width  = VOL_SHADOW_MAP_SIZE,
+                           .height = VOL_SHADOW_MAP_SIZE,
+                           .depth  = 1 },
+        .mipLevels     = 1,
+        .arrayLayers   = VOL_SHADOW_MAP_MAX_LIGHTS,
+        .samples       = VK_SAMPLE_COUNT_1_BIT,
+        .tiling        = VK_IMAGE_TILING_OPTIMAL,
+        .usage         = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+
+    VkResult r = vkCreateImage( device, &info, nullptr, &volShadowMap.image );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device, volShadowMap.image, VK_OBJECT_TYPE_IMAGE, "Vol Shadow Map" );
+
+    VkMemoryRequirements memReqs;
+    vkGetImageMemoryRequirements( device, volShadowMap.image, &memReqs );
+    volShadowMap.memory = allocator.AllocDedicated( memReqs,
+                                                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                                    MemoryAllocator::AllocType::DEFAULT,
+                                                    "Vol Shadow Map" );
+    r = vkBindImageMemory( device, volShadowMap.image, volShadowMap.memory, 0 );
+    VK_CHECKERROR( r );
+
+    VkImageViewCreateInfo viewInfo = {
+        .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image            = volShadowMap.image,
+        .viewType         = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        .format           = VK_FORMAT_R32_SFLOAT,
+        .subresourceRange = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                              .baseMipLevel   = 0,
+                              .levelCount     = 1,
+                              .baseArrayLayer = 0,
+                              .layerCount     = VOL_SHADOW_MAP_MAX_LIGHTS },
+    };
+    r = vkCreateImageView( device, &viewInfo, nullptr, &volShadowMap.view );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device, volShadowMap.view, VK_OBJECT_TYPE_IMAGE_VIEW, "Vol Shadow Map" );
+
+    // Storage view also spans the full array: the probe writes image2DArray
+    // with layer = gl_GlobalInvocationID.z.
+    r = vkCreateImageView( device, &viewInfo, nullptr, &volShadowMapStorageView );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device, volShadowMapStorageView, VK_OBJECT_TYPE_IMAGE_VIEW,
+                    "Vol Shadow Map (storage)" );
+
+    Utils::BarrierImage( cmd,
+                         volShadowMap.image,
+                         0,
+                         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                         VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_GENERAL );
+
+    cmdManager.Submit( cmd );
+    cmdManager.WaitGraphicsIdle();
+}
+#endif
+
 void RTGL1::Volumetric::CreateDescriptors()
 {
     VkResult r;
@@ -395,6 +477,19 @@ void RTGL1::Volumetric::CreateDescriptors()
         {
             .binding         = BINDING_VOLUMETRIC_EMISSIVE_SURFELS,
             .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
+        },
+        // P0: per-light volumetric shadow map (storage + sampled views).
+        {
+            .binding         = BINDING_VOLUMETRIC_SHADOW_MAP,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+            .descriptorCount = 1,
+            .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
+        },
+        {
+            .binding         = BINDING_VOLUMETRIC_SHADOW_MAP_SAMPLER,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .descriptorCount = 1,
             .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
         },
@@ -495,6 +590,17 @@ void RTGL1::Volumetric::UpdateDescriptors()
                 .imageView   = illumination.view,
                 .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
             },
+            // P0: shadow map storage (write) + sampled (read) views.
+            {
+                .sampler     = VK_NULL_HANDLE,
+                .imageView   = volShadowMapStorageView,
+                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+            },
+            {
+                .sampler     = volumeSampler,
+                .imageView   = volShadowMap.view,
+                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+            },
 #endif
         };
 
@@ -545,6 +651,24 @@ void RTGL1::Volumetric::UpdateDescriptors()
                 .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .pImageInfo      = &imgs[ 4 ],
             },
+            {
+                .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet          = descSets[ i ],
+                .dstBinding      = BINDING_VOLUMETRIC_SHADOW_MAP,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                .pImageInfo      = &imgs[ 5 ],
+            },
+            {
+                .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet          = descSets[ i ],
+                .dstBinding      = BINDING_VOLUMETRIC_SHADOW_MAP_SAMPLER,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo      = &imgs[ 6 ],
+            },
 #endif
         };
 
@@ -584,7 +708,8 @@ VkDescriptorSet RTGL1::Volumetric::GetDescSet( uint32_t frameIndex ) const
 void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
                                                const BlueNoise&     rnd,
                                 const Framebuffers&  framebuffers,
-                                VkDescriptorSetLayout vertexDataDescSetLayout )
+                                VkDescriptorSetLayout vertexDataDescSetLayout,
+                                VkDescriptorSetLayout lightSourcesDescSetLayout )
 {
     {
         VkDescriptorSetLayout sets[] = {
@@ -666,9 +791,12 @@ void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
         VK_CHECKERROR( r );
     }
     {
+        // P1: set 2 = light sources, read by CmEmissiveInject.comp to inject
+        // all scene lights into the fog (set 0 volumetric / set 1 uniform).
         VkDescriptorSetLayout sets[] = {
             this->GetDescSetLayout(),
             uniform.GetDescSetLayout(),
+            lightSourcesDescSetLayout,
         };
         VkPipelineLayoutCreateInfo info = {
             .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -678,6 +806,33 @@ void RTGL1::Volumetric::CreatePipelineLayouts( const GlobalUniform& uniform,
             .pSetLayouts    = sets,
         };
         VkResult r = vkCreatePipelineLayout( device, &info, nullptr, &emissiveInjectPipelineLayout );
+        VK_CHECKERROR( r );
+    }
+    // P0: CVolShadowProbe layout. Set 0 = volumetric (binding 6 = shadow
+    // map), set 1 = global uniform, set 2 = light sources. Push = lightCount
+    // + frameIndex. Never dispatched in P0.
+    {
+        VkDescriptorSetLayout sets[] = {
+            this->GetDescSetLayout(),
+            uniform.GetDescSetLayout(),
+            lightSourcesDescSetLayout,
+        };
+        VkPushConstantRange push = {
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+            .offset     = 0,
+            .size       = sizeof( uint32_t ) * 2,
+        };
+        VkPipelineLayoutCreateInfo info = {
+            .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext                  = nullptr,
+            .flags                  = 0,
+            .setLayoutCount         = std::size( sets ),
+            .pSetLayouts            = sets,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges    = &push,
+        };
+        VkResult r = vkCreatePipelineLayout(
+            device, &info, nullptr, &volShadowProbePipelineLayout );
         VK_CHECKERROR( r );
     }
 #endif
@@ -745,6 +900,18 @@ void RTGL1::Volumetric::CreatePipelines( const ShaderManager& shaderManager )
             device, VK_NULL_HANDLE, 1, &info, nullptr, &emissiveInjectPipeline );
         VK_CHECKERROR( r );
     }
+    {
+        VkComputePipelineCreateInfo info = {
+            .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext  = nullptr,
+            .flags  = 0,
+            .stage  = shaderManager.GetStageInfo( "CVolShadowProbe" ),
+            .layout = volShadowProbePipelineLayout,
+        };
+        VkResult r = vkCreateComputePipelines(
+            device, VK_NULL_HANDLE, 1, &info, nullptr, &volShadowProbePipeline );
+        VK_CHECKERROR( r );
+    }
 #endif
 }
 
@@ -760,6 +927,8 @@ void RTGL1::Volumetric::DestroyPipelines()
     surfelBuildPipeline = VK_NULL_HANDLE;
     vkDestroyPipeline( device, emissiveInjectPipeline, nullptr );
     emissiveInjectPipeline = VK_NULL_HANDLE;
+    vkDestroyPipeline( device, volShadowProbePipeline, nullptr );
+    volShadowProbePipeline = VK_NULL_HANDLE;
 #endif
 }
 
@@ -768,6 +937,7 @@ void RTGL1::Volumetric::InjectEmissive( VkCommandBuffer      cmd,
                                         uint32_t             frameIndex,
                                         const GlobalUniform& uniform,
                                         VkDescriptorSet      vertexDataDescSet,
+                                        VkDescriptorSet      lightSourcesDescSet,
                                         uint32_t             geometryInstanceCount )
 {
 #if ILLUMINATION_VOLUME
@@ -885,6 +1055,7 @@ void RTGL1::Volumetric::InjectEmissive( VkCommandBuffer      cmd,
         VkDescriptorSet sets[] = {
             this->GetDescSet( frameIndex ),
             uniform.GetDescSet( frameIndex ),
+            lightSourcesDescSet,
         };
         vkCmdBindDescriptorSets( cmd,
                                  VK_PIPELINE_BIND_POINT_COMPUTE,

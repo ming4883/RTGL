@@ -548,6 +548,9 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
 
             gu->volumeLightMult = std::max( 0.0f, params.lightMultiplier );
             gu->volumeEmissiveMult = std::max( 0.0f, params.emissiveMult );
+            // P1: combined gate + intensity for all-light volumetric fog
+            // injection (0 = off, >0 = intensity).
+            gu->volumeAllLightsMult = std::max( 0.0f, params.allLightsMult );
 
             gu->volumeAllowTintUnderwater = params.allowTintUnderwater;
             RG_SET_VEC3_A( gu->volumeUnderwaterColor, params.underwaterColor.data );
@@ -714,6 +717,7 @@ auto RTGL1::VulkanDevice::Render( VkCommandBuffer& cmd, const RgDrawFrameInfo& d
             frameIndex,
             *uniform,
             scene->GetASManager()->GetBuffersDescSet( frameIndex ),
+            lightManager->GetDescSet( frameIndex ),
             scene->GetASManager()->GetGeometryInstanceCount( frameIndex ) );
         pathTracer->TraceVolumetric( params );
 

@@ -390,6 +390,12 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         uniform, 
         memAllocator );
 
+    // P0: construct LightManager before Volumetric so the latter can bind the
+    // lightSources descriptor set (all-light volumetric fog scaffolding).
+    lightManager = std::make_shared< LightManager >( 
+        device, 
+        memAllocator );
+
     volumetric = std::make_shared< Volumetric >( 
         device,
         *cmdManager,
@@ -398,7 +404,8 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         *uniform,
         *blueNoise,
         *framebuffers,
-        scene->GetASManager()->GetBuffersDescSetLayout() );
+        scene->GetASManager()->GetBuffersDescSetLayout(),
+        lightManager->GetDescSetLayout() );
 
     rasterizer = std::make_shared< Rasterizer >( 
         device,
@@ -416,10 +423,6 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
     portalList = std::make_shared< PortalList >( 
         device,
-        memAllocator );
-
-    lightManager = std::make_shared< LightManager >( 
-        device, 
         memAllocator );
 
     lightGrid = std::make_shared< LightGrid >(

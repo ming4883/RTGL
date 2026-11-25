@@ -1,19 +1,50 @@
-// Copyright (c) 2022 Sultim Tsyrendashiev
-// Per-froxel emissive in-scatter injection into g_illuminationVolume.
-// One thread per volumetric cell; gathers the surfel list produced by
-// CmEmissiveSurfelBuild.comp and accumulates phase-weighted radiance.
-// No visibility ray (first version), no temporal accumulation, no normals.
+// Copyright (c) 2022-2026 RTGL1
+// Per-froxel in-scatter injection into g_illuminationVolume.
+//
+// P1: this pass accumulates TWO independent contributions into the same
+// illumination volume, both read (additively, unscaled) by RtVolumetric.rgen:
+//   1. Emissive surfels (static geometry)   -- scaled by volumeEmissiveMult.
+//   2. ALL scene lights (P1)               -- scaled by volumeAllLightsMult.
+// Each component bakes its OWN multiplier here, so the raygen can read the
+// combined image with no further scaling (avoids double-counting).
+//
+// For each light we evaluate its OBB/cookie/falloff attenuation via
+// sampleLight() (LIGHT_SAMPLE_METHOD_VOLUME path), multiply by the HG/Schlick
+// phase function, and add. NO shadow ray is traced -- the first version
+// deliberately accepts light leaking (user decision). The visibility term is a
+// literal `V = 1.0` placeholder; P2/P3 replace it with a per-light low-res
+// (octahedral / spot) shadow map lookup.
+//
+// Set layout (must match emissiveInjectPipelineLayout in Volumetric.cpp):
+//   set 0 = volumetric (illumination volume storage image)
+//   set 1 = global uniform
+//   set 2 = light sources (lightSources[])
 #version 460
 
 #define DESC_SET_VOLUMETRIC     0
 #define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_LIGHT_SOURCES  2
+// LIGHT_SAMPLE_METHOD_* normally live in RaygenCommon.h (which needs
+// GL_EXT_ray_tracing + many descriptor sets). Light.h only compares against
+// LIGHT_SAMPLE_METHOD_INDIR; define the minimal set here so this plain compute
+// shader can include Light.h without the ray-tracing machinery.
+#define LIGHT_SAMPLE_METHOD_NONE      0
+#define LIGHT_SAMPLE_METHOD_DIRECT    1
+#define LIGHT_SAMPLE_METHOD_INDIR     2
+#define LIGHT_SAMPLE_METHOD_GRADIENTS 3
+#define LIGHT_SAMPLE_METHOD_INITIAL   4
+#define LIGHT_SAMPLE_METHOD_VOLUME    5
+#define LIGHT_SAMPLE_METHOD           ( LIGHT_SAMPLE_METHOD_VOLUME )
 #include "ShaderCommonGLSLFunc.h"
+#include "Random.h"
+#include "Light.h"
 #include "Volumetric.h"
 
 layout( local_size_x = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_X,
         local_size_y = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y,
         local_size_z = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z ) in;
 
+// Schlick approximation of Henyey-Greenstein (same as raygen / emissive loop).
 float phaseFunction_Schlick( const vec3 tolight, const vec3 toviewer, float assymetry )
 {
     float costheta = dot( tolight, toviewer );
@@ -38,10 +69,11 @@ void main()
 
     vec3 center   = volume_getCenter( cell );
     vec3 toviewer = normalize( globalUniform.cameraPosition.xyz - center );
-
-    uint n = min( count, EMISSIVE_SURFEL_MAX_COUNT );
     vec3 inScatter = vec3( 0.0 );
 
+    // ---- (1) Emissive surfels (static geometry) ----
+    // volumeEmissiveMult is baked here (previously applied in the raygen).
+    uint n = min( count, EMISSIVE_SURFEL_MAX_COUNT );
     for( uint i = 0; i < n; i++ )
     {
         vec4 pa = emissiveSurfelPosArea( i );
@@ -60,7 +92,63 @@ void main()
         float p        = phaseFunction_Schlick( toLightN, toviewer,
                                                 globalUniform.volumeAsymmetry );
 
-        inScatter += clampOutputRadiance( rr.rgb, globalUniform.clampDirect ) * dw * p;
+        inScatter += globalUniform.volumeEmissiveMult *
+                     clampOutputRadiance( rr.rgb, globalUniform.clampDirect ) * dw * p;
+    }
+
+    // ---- (2) All scene lights (P1) ----
+    // gate: 0 = legacy single-light path only, >0 = inject all lights.
+    if( globalUniform.volumeAllLightsMult > 0.0 )
+    {
+        // Index 0 is the directional light (present only when
+        // globalUniform.directionalLightExists != 0); regular lights occupy
+        // [LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET, +lightCount).
+        // Cap the per-froxel light loop to bound ALU/bandwidth; the first N
+        // lights are chosen deterministically (no reservoir in this baseline).
+        vec3  lightScatter = vec3( 0.0 );
+        uint  evaluated    = 0u;
+        const float V      = 1.0; // first version accepts light leaking
+
+        if( globalUniform.directionalLightExists != 0u &&
+            evaluated < VOL_ALL_LIGHTS_MAX_PER_CELL )
+        {
+            const ShLightEncoded enc = lightSources[ LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET ];
+            LightSample ls = sampleLight( enc, center, vec2( 0.0 ) );
+            if( getLuminance( ls.color ) > 0.0 && ls.dw > 0.0 )
+            {
+                vec3 toLight = safeNormalize2( ls.position - center, vec3( 0, -1, 0 ) );
+                float p = phaseFunction_Schlick( toLight, toviewer,
+                                                 globalUniform.volumeAsymmetry );
+                vec3 radiance = clampOutputRadiance( ls.dw * ls.color, globalUniform.clampDirect );
+                lightScatter += V * radiance * p;
+            }
+            evaluated++;
+        }
+
+        const uint regularCount = min( globalUniform.lightCount,
+                                       VOL_ALL_LIGHTS_MAX_PER_CELL );
+        for( uint i = 0u; i < regularCount; i++ )
+        {
+            if( evaluated >= VOL_ALL_LIGHTS_MAX_PER_CELL )
+            {
+                break;
+            }
+            const uint lightIndex = LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET + i;
+            const ShLightEncoded enc = lightSources[ lightIndex ];
+            LightSample ls = sampleLight( enc, center, vec2( 0.0 ) );
+            if( getLuminance( ls.color ) > 0.0 && ls.dw > 0.0 )
+            {
+                vec3 toLight = safeNormalize2( ls.position - center, vec3( 0, -1, 0 ) );
+                float p = phaseFunction_Schlick( toLight, toviewer,
+                                                 globalUniform.volumeAsymmetry );
+                vec3 radiance = clampOutputRadiance( ls.dw * ls.color, globalUniform.clampDirect );
+                lightScatter += V * radiance * p;
+            }
+            evaluated++;
+        }
+
+        // volumeAllLightsMult baked here; raygen reads unscaled combined image.
+        inScatter += globalUniform.volumeAllLightsMult * lightScatter;
     }
 
     imageStore( g_illuminationVolume, cell, vec4( inScatter, 0.0 ) );

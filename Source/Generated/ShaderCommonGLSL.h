@@ -42,6 +42,8 @@
 #define BINDING_VOLUMETRIC_ILLUMINATION (3)
 #define BINDING_VOLUMETRIC_ILLUMINATION_SAMPLER (4)
 #define BINDING_VOLUMETRIC_EMISSIVE_SURFELS (5)
+#define BINDING_VOLUMETRIC_SHADOW_MAP (6)
+#define BINDING_VOLUMETRIC_SHADOW_MAP_SAMPLER (7)
 #define BINDING_FLUID_PARTICLES_ARRAY (0)
 #define BINDING_FLUID_GENERATE_ID_TO_SOURCE (1)
 #define BINDING_FLUID_SOURCES (2)
@@ -184,6 +186,11 @@
 #define COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y (8)
 #define COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z (4)
 #define EMISSIVE_SURFEL_MAX_COUNT (65536)
+#define VOL_SHADOW_MAP_SIZE (128)
+#define VOL_SHADOW_MAP_MAX_LIGHTS (256)
+#define COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X (8)
+#define COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y (8)
+#define VOL_ALL_LIGHTS_MAX_PER_CELL (16)
 #define VOLUME_ENABLE_NONE (0)
 #define VOLUME_ENABLE_SIMPLE (1)
 #define VOLUME_ENABLE_VOLUMETRIC (2)
@@ -285,7 +292,7 @@ struct ShGlobalUniform
     float primaryRayMinDist;
     uint rayCullMaskWorld_Shadow;
     uint volumeAllowTintUnderwater;
-    uint _unused2;
+    float volumeAllLightsMult;
     uint twirlPortalNormal;
     uint lightIndexIgnoreFPVShadows;
     float gradientMultDiffuse;

@@ -1074,6 +1074,10 @@ typedef struct RgDrawFrameVolumetricParams
     // Multiplier for the emissive-surface injection into volumetric fog
     // (ILLUMINATION_VOLUME). Independent of lightMultiplier. Default: 1.0.
     float           emissiveMult;
+    // P1: intensity for all-light (every scene light) volumetric fog injection.
+    // 0 = disabled (default), >0 = enabled with that multiplier. Independent
+    // of lightMultiplier / emissiveMult.
+    float           allLightsMult;
     RgBool32        allowTintUnderwater;
     RgFloat3D       underwaterColor;
 } RgDrawFrameVolumetricParams;

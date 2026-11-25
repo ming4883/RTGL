@@ -275,6 +275,11 @@ CONST = {
     "BINDING_VOLUMETRIC_ILLUMINATION"           : 3,
     "BINDING_VOLUMETRIC_ILLUMINATION_SAMPLER"   : 4,
     "BINDING_VOLUMETRIC_EMISSIVE_SURFELS"       : 5,
+    # P0 scaffolding: per-light low-res volumetric shadow map (2D array, one
+    # 128x128 layer per light). Storage image = written by CmVolShadowProbe,
+    # sampled image = read by the inject pass (P1/P3). Not dispatched in P0.
+    "BINDING_VOLUMETRIC_SHADOW_MAP"             : 6,
+    "BINDING_VOLUMETRIC_SHADOW_MAP_SAMPLER"     : 7,
     "BINDING_FLUID_PARTICLES_ARRAY"             : 0,
     "BINDING_FLUID_GENERATE_ID_TO_SOURCE"       : 1,
     "BINDING_FLUID_SOURCES"                     : 2,
@@ -459,6 +464,15 @@ CONST = {
     "COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z"  : 4,
     "EMISSIVE_SURFEL_MAX_COUNT"             : 65536,
 
+    # ---- P0: volumetric all-light injection scaffolding ----
+    # One 128x128 octahedral / spot shadow map layer per light.
+    "VOL_SHADOW_MAP_SIZE"                  : 128,
+    "VOL_SHADOW_MAP_MAX_LIGHTS"           : 256,
+    "COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X": 8,
+    "COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y": 8,
+    # P1: cap on lights evaluated per froxel in the all-light inject pass.
+    "VOL_ALL_LIGHTS_MAX_PER_CELL"           : 16,
+
     "VOLUME_ENABLE_NONE"                    : 0,
     "VOLUME_ENABLE_SIMPLE"                  : 1,
     "VOLUME_ENABLE_VOLUMETRIC"              : 2,
@@ -615,7 +629,10 @@ GLOBAL_UNIFORM_STRUCT = [
 
     (TYPE_UINT32,       1,      "rayCullMaskWorld_Shadow",          1),
     (TYPE_UINT32,       1,      "volumeAllowTintUnderwater",        1),
-    (TYPE_UINT32,       1,      "_unused2",                         1),
+    # P1: repurposed from padding. Combined gate + intensity for all-light
+    # volumetric fog injection: 0 = off, >0 = intensity multiplier.
+    # Same std140 slot (uint32 -> float), no layout / size change.
+    (TYPE_FLOAT32,      1,      "volumeAllLightsMult",               1),
     (TYPE_UINT32,       1,      "twirlPortalNormal",                1),
 
     (TYPE_UINT32,       1,      "lightIndexIgnoreFPVShadows",       1),

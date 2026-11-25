@@ -42,7 +42,8 @@ public:
                 const GlobalUniform&  uniform,
                 const BlueNoise&      rnd,
                 const Framebuffers&   framebuffers,
-                VkDescriptorSetLayout vertexDataDescSetLayout );
+                VkDescriptorSetLayout vertexDataDescSetLayout,
+                VkDescriptorSetLayout lightSourcesDescSetLayout );
     ~Volumetric() override;
 
     Volumetric( const Volumetric& other )                = delete;
@@ -67,6 +68,7 @@ public:
                          uint32_t             frameIndex,
                          const GlobalUniform& uniform,
                          VkDescriptorSet      vertexDataDescSet,
+                         VkDescriptorSet      lightSourcesDescSet,
                          uint32_t             geometryInstanceCount );
 
     void OnShaderReload( const ShaderManager* shaderManager ) override;
@@ -74,6 +76,7 @@ public:
 private:
     void CreateSampler();
     void CreateImages( CommandBufferManager& cmdManager, MemoryAllocator& allocator );
+    void CreateVolShadowMapImage( CommandBufferManager& cmdManager, MemoryAllocator& allocator );
 
     void CreateDescriptors();
     void UpdateDescriptors();
@@ -81,7 +84,8 @@ private:
     void CreatePipelineLayouts( const GlobalUniform& uniform,
                                 const BlueNoise&     rnd,
                                 const Framebuffers&  framebuffers,
-                                VkDescriptorSetLayout vertexDataDescSetLayout );
+                                VkDescriptorSetLayout vertexDataDescSetLayout,
+                                VkDescriptorSetLayout lightSourcesDescSetLayout );
     void CreatePipelines( const ShaderManager& shaderManager );
     void DestroyPipelines();
 
@@ -99,6 +103,10 @@ private:
 #if ILLUMINATION_VOLUME_
     VolumeDef illumination{};
     Buffer    emissiveSurfels{};
+    // P0: per-light low-res volumetric shadow map (2D array, r32f).
+    // layerCount = VOL_SHADOW_MAP_MAX_LIGHTS. Not dispatched / read in P0.
+    VolumeDef volShadowMap{};
+    VkImageView volShadowMapStorageView{ VK_NULL_HANDLE };
 #endif
 
     VkSampler volumeSampler{ VK_NULL_HANDLE };
@@ -118,6 +126,9 @@ private:
     VkPipeline       surfelBuildPipeline{ VK_NULL_HANDLE };
     VkPipelineLayout emissiveInjectPipelineLayout{ VK_NULL_HANDLE };
     VkPipeline       emissiveInjectPipeline{ VK_NULL_HANDLE };
+    // P0: registered + compiled, never dispatched.
+    VkPipelineLayout volShadowProbePipelineLayout{ VK_NULL_HANDLE };
+    VkPipeline       volShadowProbePipeline{ VK_NULL_HANDLE };
 #endif
 };
 }

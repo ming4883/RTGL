@@ -321,6 +321,7 @@ namespace detail
             .fallbackSourceDirection = { 0, -1, 0 },
             .lightMultiplier         = 1.0f,
             .emissiveMult            = 1.0f,
+            .allLightsMult           = 0.0f,
         };
     };
 
