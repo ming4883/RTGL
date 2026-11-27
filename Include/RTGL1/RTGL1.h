@@ -1080,6 +1080,20 @@ typedef struct RgDrawFrameVolumetricParams
     float           allLightsMult;
     RgBool32        allowTintUnderwater;
     RgFloat3D       underwaterColor;
+    // P5: runtime tuning for the per-light volumetric fog shadow maps (P2/P3).
+    // All default to values reproducing P2-P4 behavior when all-light fog is on.
+    // Appended at the end so existing member offsets are unchanged; trailing
+    // pads keep the struct 16-byte aligned and leave room for future tunables.
+    // Independent of lightMultiplier / emissiveMult / allLightsMult (which is
+    // the separate injection-intensity cvar, already added in P1).
+    uint32_t        shadowMapSize;       // active octahedral shadow-map resolution (default 128)
+    float           shadowBias;          // constant depth bias, world units (default 2.0)
+    float           shadowBiasSlope;     // slope depth bias, per world unit (default 0.01)
+    uint32_t        maxLightsPerCell;    // per-froxel light-cap (default 16)
+    RgBool32        pointShadowsEnable;  // 0 = skip probe + force V=1 leaking (default 1)
+    uint32_t        _pad0;
+    uint32_t        _pad1;
+    uint32_t        _pad2;
 } RgDrawFrameVolumetricParams;
 
 // Can be linked after RgDrawFrameInfo.

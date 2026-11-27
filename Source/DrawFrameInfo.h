@@ -322,6 +322,17 @@ namespace detail
             .lightMultiplier         = 1.0f,
             .emissiveMult            = 1.0f,
             .allLightsMult           = 0.0f,
+            .allowTintUnderwater     = false,
+            .underwaterColor         = { 0, 0, 0 },
+            // P5: defaults reproduce P2-P4 behavior.
+            .shadowMapSize           = 128,
+            .shadowBias              = 2.0f,
+            .shadowBiasSlope         = 0.01f,
+            .maxLightsPerCell        = 16,
+            .pointShadowsEnable      = 1,
+            ._pad0                   = 0,
+            ._pad1                   = 0,
+            ._pad2                   = 0,
         };
     };
 

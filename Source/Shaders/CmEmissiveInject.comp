@@ -16,7 +16,7 @@
 // regular light we look up the low-resolution octahedral shadow map written by
 // CmVolShadowProbe.comp (P2): the light->froxel direction is encoded with the
 // same vec3_to_oct() and sampled in that light's layer; the froxel is lit when
-// d_x <= d_o + depthBias (2x2 PCF softens the hard 128^2 angular boundary).
+// d_x <= d_o + depthBias (2x2 PCF softens the hard angular boundary; resolution/bias are P5 cvars).
 // The directional light (no finite point origin) keeps V = 1.0 (handled by
 // the raygen single-light path / P4). Every shadow-map layer is cleared to
 // MAX_RAY_LENGTH at creation, so on a device without ray-query support (where
@@ -52,9 +52,10 @@ layout( local_size_x = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_X,
         local_size_y = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Y,
         local_size_z = COMPUTE_EMISSIVE_INJECT_GROUP_SIZE_Z ) in;
 
-// --- P3 shadow-map visibility tuning (hardcoded; P5 exposes these as cvars) ---
-#define VOL_SHADOW_DEPTH_BIAS        ( 2.0 )   // world units, constant part
-#define VOL_SHADOW_DEPTH_BIAS_SLOPE ( 0.01 )  // per world unit, scales with d_x
+// P5: shadow-map visibility tuning is now driven by runtime uniforms
+// (rt_volume_shadowBias / rt_volume_shadowBiasSlope / rt_volume_shadowMapSize
+// / rt_volume_pointShadows / rt_volume_maxLightsPerCell). No hardcoded
+// macros here; defaults reproduce P3 exactly.
 
 // Low-res per-light shadow map written by CmVolShadowProbe.comp (P2).
 // r32f image2DArray: one VOL_SHADOW_MAP_SIZE^2 layer per regular light,
@@ -79,6 +80,13 @@ float phaseFunction_Schlick( const vec3 tolight, const vec3 toviewer, float assy
 // is exactly the layer P2 traced (lightSources[REGULAR_OFFSET + i]).
 float shadowVisibility( ShLightEncoded enc, vec3 center, uint layer )
 {
+    // P5: rt_volume_pointShadows = 0 skips the probe pass entirely; force the
+    // P1 leaking baseline (V = 1) without touching the (cleared/untraced) map.
+    if( globalUniform.volumePointShadowsEnable == 0u )
+    {
+        return 1.0;
+    }
+
     // Recover the SAME finite light origin P2 traced rays from. Only point-like
     // lights have one; directional / triangle lights return 1.0 (leaking).
     vec3 origin;
@@ -107,15 +115,20 @@ float shadowVisibility( ShLightEncoded enc, vec3 center, uint layer )
     // P2 stores texel t's direction as oct_to_vec3( (t+0.5)/SIZE * 2 - 1 ),
     // i.e. vec3_to_oct( dir ) == (t+0.5)/SIZE. Invert that to a continuous
     // texel coordinate for bilinear PCF weights.
+    // P5: use the RUNTIME active resolution. CmVolShadowProbe.comp encodes
+    // its directions with the SAME size, so oct<->texel stays consistent.
+    const int  mapSize = int( globalUniform.volumeShadowMapSize );
     vec2  oct  = vec3_to_oct( dir );
-    vec2  tc   = oct * float( VOL_SHADOW_MAP_SIZE ) - 0.5;
+    vec2  tc   = oct * float( mapSize ) - 0.5;
     ivec2 base = ivec2( floor( tc ) );
     vec2  f    = fract( tc );
 
-    // Depth bias in world units (constant + slope). One angular texel subtends
-    // ~dx*2/SIZE laterally, so a slope ~0.01 keeps acne off the quantized
-    // shadow boundary. `soft` gives a short soft transition in world space.
-    const float bias = VOL_SHADOW_DEPTH_BIAS + dx * VOL_SHADOW_DEPTH_BIAS_SLOPE;
+    // P5: depth bias in world units (constant + slope) is now runtime-tunable.
+    // One angular texel subtends ~dx*2/SIZE laterally, so a slope ~0.01 keeps
+    // acne off the quantized shadow boundary. `soft` gives a short soft
+    // transition in world space.
+    const float bias = globalUniform.volumeShadowBias +
+                       dx * globalUniform.volumeShadowBiasSlope;
     const float soft = max( 1.0, dx * 0.01 );
 
     // 2x2 PCF. Integer imageLoad (texelFetch-style) avoids bilinear sampling
@@ -130,7 +143,7 @@ float shadowVisibility( ShLightEncoded enc, vec3 center, uint layer )
         for( int x = 0; x < 2; ++x )
         {
             ivec2 t   = clamp( base + ivec2( x, y ), ivec2( 0 ),
-                               ivec2( VOL_SHADOW_MAP_SIZE - 1 ) );
+                               ivec2( mapSize - 1 ) );
             float d_o = imageLoad( g_volShadowMap, ivec3( t, int( layer ) ) ).r;
             float v   = smoothstep( -soft, soft, d_o + bias - dx );
             float w   = ( x == 0 ? 1.0 - f.x : f.x ) * ( y == 0 ? 1.0 - f.y : f.y );
@@ -198,8 +211,9 @@ void main()
         // Directional light: no finite point origin -> no octahedral shadow
         // layer; keep V = 1.0 (leaking). The raygen single-light path and P4
         // handle its visibility.
+        const uint maxLights = globalUniform.volumeMaxLightsPerCell;
         if( globalUniform.directionalLightExists != 0u &&
-            evaluated < VOL_ALL_LIGHTS_MAX_PER_CELL )
+            evaluated < maxLights )
         {
             const ShLightEncoded enc = lightSources[ LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET ];
             LightSample ls = sampleLight( enc, center, vec2( 0.0 ) );
@@ -214,11 +228,10 @@ void main()
             evaluated++;
         }
 
-        const uint regularCount = min( globalUniform.lightCount,
-                                       VOL_ALL_LIGHTS_MAX_PER_CELL );
+        const uint regularCount = min( globalUniform.lightCount, maxLights );
         for( uint i = 0u; i < regularCount; i++ )
         {
-            if( evaluated >= VOL_ALL_LIGHTS_MAX_PER_CELL )
+            if( evaluated >= maxLights )
             {
                 break;
             }

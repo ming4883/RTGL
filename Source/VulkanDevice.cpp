@@ -552,6 +552,23 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
             // injection (0 = off, >0 = intensity).
             gu->volumeAllLightsMult = std::max( 0.0f, params.allLightsMult );
 
+            // P5: runtime shadow-map tuning. Clamp to the valid domain so a bad
+            // cvar can never make the shaders index out of the fixed-size image
+            // (allocated at VOL_SHADOW_MAP_SIZE) or loop out of bounds. Defaults
+            // reproduce P2-P4 exactly.
+            gu->volumeShadowMapSize = std::clamp( params.shadowMapSize,
+                                                  8u,
+                                                  uint32_t( VOL_SHADOW_MAP_SIZE ) );
+            gu->volumeShadowBias = std::max( 0.0f, params.shadowBias );
+            gu->volumeShadowBiasSlope = std::max( 0.0f, params.shadowBiasSlope );
+            gu->volumeMaxLightsPerCell = std::clamp( params.maxLightsPerCell,
+                                                      1u,
+                                                      uint32_t( VOL_ALL_LIGHTS_MAX_PER_CELL ) );
+            gu->volumePointShadowsEnable = params.pointShadowsEnable != 0 ? 1u : 0u;
+            gu->volumeTunePad0 = 0;
+            gu->volumeTunePad1 = 0;
+            gu->volumeTunePad2 = 0;
+
             gu->volumeAllowTintUnderwater = params.allowTintUnderwater;
             RG_SET_VEC3_A( gu->volumeUnderwaterColor, params.underwaterColor.data );
             RG_MAX_VEC3( gu->volumeUnderwaterColor, 0.0f );

@@ -323,6 +323,14 @@ struct ShGlobalUniform
     vec4 fluidColor;
     mat4 viewProjCubemap[6];
     mat4 skyCubemapRotationTransform;
+    uint volumeShadowMapSize;
+    float volumeShadowBias;
+    float volumeShadowBiasSlope;
+    uint volumeMaxLightsPerCell;
+    uint volumePointShadowsEnable;
+    uint volumeTunePad0;
+    uint volumeTunePad1;
+    uint volumeTunePad2;
 };
 
 struct ShGeometryInstance

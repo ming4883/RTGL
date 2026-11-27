@@ -679,6 +679,21 @@ GLOBAL_UNIFORM_STRUCT = [
     # for std140
     (TYPE_FLOAT32,     44,      "viewProjCubemap",              6),
     (TYPE_FLOAT32,     44,      "skyCubemapRotationTransform",  1),
+
+    # ---- P5: runtime tuning for the all-light volumetric fog shadow maps ----
+    # Appended as ONE 16-byte-aligned group (8 x 4 bytes = 32). This keeps the
+    # C struct natural layout identical to the GLSL uniform block under BOTH
+    # scalar and std140 layouts, and adds no trailing padding. All existing
+    # field offsets are unchanged; sizeof(ShGlobalUniform) is used everywhere.
+    # Defaults (set on the app/CPU side) reproduce P2-P4 behavior exactly.
+    (TYPE_UINT32,       1,      "volumeShadowMapSize",           1),
+    (TYPE_FLOAT32,      1,      "volumeShadowBias",              1),
+    (TYPE_FLOAT32,      1,      "volumeShadowBiasSlope",         1),
+    (TYPE_UINT32,       1,      "volumeMaxLightsPerCell",        1),
+    (TYPE_UINT32,       1,      "volumePointShadowsEnable",      1),
+    (TYPE_UINT32,       1,      "volumeTunePad0",                1),
+    (TYPE_UINT32,       1,      "volumeTunePad1",                1),
+    (TYPE_UINT32,       1,      "volumeTunePad2",                1),
 ]
 
 GEOM_INSTANCE_STRUCT = [

@@ -13,8 +13,16 @@
 // "V = 1.0" leaking placeholder.
 //
 // This is a TRACE-ONLY stage: it writes the shadow map, does not read it and
-// does not change the picture. Gated by rt_volume_allLights (>0) on the CPU
-// side and skipped entirely when the device lacks ray-query support.
+// does not change the picture. Gated by rt_volume_allLights (>0) and
+// rt_volume_pointShadows on the CPU side and skipped entirely when the
+// device lacks ray-query support.
+//
+// P5: the ACTIVE map resolution is the runtime uniform
+// globalUniform.volumeShadowMapSize (<= VOL_SHADOW_MAP_SIZE, the size the
+// image is allocated at). Both this writing pass and CmEmissiveInject.comp
+// read the SAME value, so oct<->texel mapping stays consistent when the
+// resolution is changed at runtime; only the [0,size)^2 sub-region is
+// traced. Texels outside it are left at their cleared MAX_RAY_LENGTH.
 //
 // Set layout (must match volShadowProbePipelineLayout in Volumetric.cpp):
 //   set 0 = volumetric (binding BINDING_VOLUMETRIC_SHADOW_MAP = storage image)
@@ -66,10 +74,11 @@ layout( push_constant ) uniform VolShadowProbePush_BT
 } push;
 
 // World-space direction for a texel in a light's octahedral shadow-map layer.
+// P5: use the runtime active resolution (matches CmEmissiveInject.comp).
 vec3 shadowTexelToDirection( ivec2 texel )
 {
     // [0,1]^2 with a half-texel offset at cell centers.
-    vec2 uv = ( vec2( texel ) + 0.5 ) / float( VOL_SHADOW_MAP_SIZE );
+    vec2 uv = ( vec2( texel ) + 0.5 ) / float( globalUniform.volumeShadowMapSize );
     vec2 oct = uv * 2.0 - 1.0;
     return oct_to_vec3( oct );
 }
@@ -107,9 +116,17 @@ void main()
 {
     const ivec3 gid = ivec3( gl_GlobalInvocationID.xyz );
 
-    // Bounds guard: XY = shadow map texels, Z = light index (layer).
-    if( gid.x >= VOL_SHADOW_MAP_SIZE || gid.y >= VOL_SHADOW_MAP_SIZE ||
-        gid.z >= int( min( push.lightCount, VOL_SHADOW_MAP_MAX_LIGHTS ) ) )
+    // P5: bounds guard uses the RUNTIME active resolution; the CPU dispatch
+    // already limits XY groups and Z layers, but keep the guard here too.
+    // Z is capped by lightCount, VOL_SHADOW_MAP_MAX_LIGHTS (image layers) and
+    // volumeMaxLightsPerCell (the inject-side cap for the same lights).
+    const uint layerCap = min( push.lightCount,
+                               uint( VOL_SHADOW_MAP_MAX_LIGHTS ) );
+    const uint activeLayers = min( layerCap,
+                                   globalUniform.volumeMaxLightsPerCell );
+    if( gid.x >= int( globalUniform.volumeShadowMapSize ) ||
+        gid.y >= int( globalUniform.volumeShadowMapSize ) ||
+        uint( gid.z ) >= activeLayers )
     {
         return;
     }

@@ -989,17 +989,28 @@ void RTGL1::Volumetric::TraceVolShadowMap( VkCommandBuffer      cmd,
     // P2: only trace when the all-light fog path is actually enabled. On a
     // device without ray-query support the pipeline stays null and this is a
     // pure no-op (the P1 leaking baseline remains in effect).
+    // P5: rt_volume_pointShadows = 0 also skips the trace entirely; the
+    // inject shader then forces V = 1 (leaking). This is a clean A/B for
+    // the cost/quality of the per-light shadow maps.
     if( !supportsRayQueryAndPositionFetch || volShadowProbePipeline == VK_NULL_HANDLE ||
         uniform.GetData()->volumeEnableType != VOLUME_ENABLE_VOLUMETRIC ||
-        uniform.GetData()->volumeAllLightsMult <= 0.0f || lightCount == 0 )
+        uniform.GetData()->volumeAllLightsMult <= 0.0f ||
+        uniform.GetData()->volumePointShadowsEnable == 0 ||
+        lightCount == 0 )
     {
         return;
     }
 
     CmdLabel label( cmd, "Volumetric all-light shadow map" );
 
-    const uint32_t layers = std::min( lightCount,
-                                      uint32_t( VOL_SHADOW_MAP_MAX_LIGHTS ) );
+    // P5: dispatch only the RUNTIME active resolution sub-region. The image
+    // stays allocated at VOL_SHADOW_MAP_SIZE; both probe and inject shaders
+    // read the same uniform value for the oct<->texel mapping.
+    const uint32_t mapSize = uniform.GetData()->volumeShadowMapSize;
+    const uint32_t layers = std::min(
+        { lightCount,
+          uint32_t( VOL_SHADOW_MAP_MAX_LIGHTS ),
+          uniform.GetData()->volumeMaxLightsPerCell } );
 
     // The shader writes every texel of every active layer, so no clear is
     // needed; a compute write -> compute write barrier keeps ordering with the
@@ -1061,9 +1072,9 @@ void RTGL1::Volumetric::TraceVolShadowMap( VkCommandBuffer      cmd,
                             &push );
 
         vkCmdDispatch( cmd,
-                       Utils::GetWorkGroupCount( uint32_t( VOL_SHADOW_MAP_SIZE ),
+                       Utils::GetWorkGroupCount( mapSize,
                                                  uint32_t( COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_X ) ),
-                       Utils::GetWorkGroupCount( uint32_t( VOL_SHADOW_MAP_SIZE ),
+                       Utils::GetWorkGroupCount( mapSize,
                                                  uint32_t( COMPUTE_VOL_SHADOW_PROBE_GROUP_SIZE_Y ) ),
                        layers );
     }
