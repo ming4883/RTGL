@@ -93,8 +93,9 @@ void RTGL1::LightGrid::Build(
         0, nullptr);
 
 
-    uint32_t lightSamplesCount = LIGHT_GRID_CELL_SIZE * LIGHT_GRID_SIZE_X * LIGHT_GRID_SIZE_Y * LIGHT_GRID_SIZE_Z;
-    uint32_t wgCountX = Utils::GetWorkGroupCount(lightSamplesCount, COMPUTE_LIGHT_GRID_GROUP_SIZE_X);
+    // Deterministic streaming top-N: ONE thread per cell (writes header + slots).
+    uint32_t cellCount = LIGHT_GRID_CASCADE_COUNT * LIGHT_GRID_SIZE_X * LIGHT_GRID_SIZE_Y * LIGHT_GRID_SIZE_Z;
+    uint32_t wgCountX = Utils::GetWorkGroupCount(cellCount, COMPUTE_LIGHT_GRID_GROUP_SIZE_X);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gridBuildPipeline);
     vkCmdDispatch(cmd, wgCountX, 1, 1);

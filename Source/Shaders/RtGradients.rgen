@@ -62,35 +62,54 @@ void main()
 
     const uint prevStrataPos = imageLoad(framebufGradientPrevPix, gradPix).x;
     
-    // (a) instead of choosing random sample in strata, choose the brightest
-    ivec2 prevShadingPix = ivec2(0);
-    uint curStrataPos = 0;
-    ivec2 curShadingPix = ivec2(0);
-    vec2 prevLuminance = vec2(0);
-    for (int yy = 0; yy < COMPUTE_ASVGF_STRATA_SIZE; yy++)
+    // Tier A probe: low-variance strata selection. The stock code chose the
+    // BRIGHTEST of the 3x3 strata -- a max over nine raw 1-spp luminance
+    // samples. A max is a biased, high-variance estimator: the selected
+    // prevLuminance drifts with MC noise frame to frame and that drift is read
+    // as a lighting change (the "swimming" in mc_underground). Pass 1 takes the
+    // MEAN over the valid strata (unbiased, low variance); pass 2 picks the
+    // representative pixel closest to that mean, so the same-point reshade
+    // below stays on one real surface point instead of a noise-driven outlier.
+    // A dead zone on gradDIS below suppresses the residual small fluctuations.
+    vec2 lumMean = vec2( 0.0 );
+    int  lumCount = 0;
+    for ( int yy = 0; yy < COMPUTE_ASVGF_STRATA_SIZE; yy++ )
     {
-        for (int xx = 0; xx < COMPUTE_ASVGF_STRATA_SIZE; xx++)
+        for ( int xx = 0; xx < COMPUTE_ASVGF_STRATA_SIZE; xx++ )
         {
-            // do not use same pos in strata for more than 1 frame, otherwise it's a bit stale
-            if (yy * COMPUTE_ASVGF_STRATA_SIZE + xx == prevStrataPos)
+            const int strataPos = yy * COMPUTE_ASVGF_STRATA_SIZE + xx;
+            if ( strataPos == int( prevStrataPos ) ) { continue; }
+            const ivec2 iter_curPix  = gradPix * COMPUTE_ASVGF_STRATA_SIZE + ivec2( xx, yy );
+            const ivec2 iter_prevPix = ivec2( floor( getPrevScreenPos( framebufMotion_Sampler, iter_curPix ) ) );
+            lumMean += imageLoad( framebufGradientInputs_Prev, iter_prevPix ).xy;
+            lumCount++;
+        }
+    }
+    lumMean /= float( max( lumCount, 1 ) );
+
+    ivec2 prevShadingPix = ivec2( 0 );
+    ivec2 curShadingPix  = ivec2( 0 );
+    vec2  prevLuminance  = vec2( 0 );
+    uint  curStrataPos   = 0;
+    float bestDist = 1e30;
+    for ( int yy = 0; yy < COMPUTE_ASVGF_STRATA_SIZE; yy++ )
+    {
+        for ( int xx = 0; xx < COMPUTE_ASVGF_STRATA_SIZE; xx++ )
+        {
+            const int strataPos = yy * COMPUTE_ASVGF_STRATA_SIZE + xx;
+            if ( strataPos == int( prevStrataPos ) ) { continue; }
+            const ivec2 iter_curPix  = gradPix * COMPUTE_ASVGF_STRATA_SIZE + ivec2( xx, yy );
+            const ivec2 iter_prevPix = ivec2( floor( getPrevScreenPos( framebufMotion_Sampler, iter_curPix ) ) );
+            const vec2  iter_prevLuminance = imageLoad( framebufGradientInputs_Prev, iter_prevPix ).xy;
+            const float dist = abs( iter_prevLuminance.x - lumMean.x )
+                             + abs( iter_prevLuminance.y - lumMean.y );
+            if ( dist < bestDist )
             {
-                continue;
-            }
-
-            // done this way, so there are no duplicates in a strata (b)
-            const ivec2 iter_curPix = gradPix * COMPUTE_ASVGF_STRATA_SIZE + ivec2(xx, yy);
-            const ivec2 iter_prevPix = ivec2(floor(getPrevScreenPos(framebufMotion_Sampler, iter_curPix)));
-
-            const vec2 iter_prevLuminance = imageLoad(framebufGradientInputs_Prev, iter_prevPix).xy;
-
-            if (max(iter_prevLuminance.x, iter_prevLuminance.y) > max(prevLuminance.x, prevLuminance.y))
-            {
-                // (b) prevShadingPix is a forward-projected pixel of curShadingPix
+                bestDist = dist;
                 prevShadingPix = iter_prevPix;
-                curShadingPix = iter_curPix;
-                curStrataPos = yy * COMPUTE_ASVGF_STRATA_SIZE + xx;
-                // (e) luminance of a shading sample from previous frame
-                prevLuminance = iter_prevLuminance;
+                curShadingPix  = iter_curPix;
+                curStrataPos   = uint( strataPos );
+                prevLuminance  = iter_prevLuminance;
             }
         }
     }
@@ -161,6 +180,16 @@ void main()
         gradDIS[ 2 ] = getAntilagAlpha( gradSample, normFactor );
     }
 
+
+    // Tier A probe: dead zone on the relative change (dude R1 confidence).
+    // Small per-frame relative differences (Doom flicker tables pulse lights
+    // ~5-15%/frame; 1-spp MC noise is the same order) are NOT lighting
+    // changes. Subtracting the dead zone and renormalizing maps sub-threshold
+    // fluctuations to exactly 0 so they no longer flush history, while a full
+    // (100%) change still reaches 1.0. dude: restir_di_gradient_conf.frag.
+    const float gradientDeadZone = 0.12;
+    gradDIS = max( gradDIS - vec3( gradientDeadZone ), vec3( 0.0 ) )
+            / max( 1.0 - gradientDeadZone, 1e-3 );
 
     gradDIS[0] *= globalUniform.gradientMultDiffuse;
     gradDIS[1] *= globalUniform.gradientMultIndirect;

@@ -29,7 +29,7 @@
 #include <optional>
 #include <span>
 
-#define LIGHT_GRID_ENABLED_ 0
+#define LIGHT_GRID_ENABLED_ 1
 
 namespace RTGL1
 {

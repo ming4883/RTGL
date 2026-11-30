@@ -416,35 +416,36 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
     
     Reservoir regularReservoir = emptyReservoir();
 #if LIGHT_GRID_ENABLED
-    if (isInsideCell(surf.position))
+    // Deterministic top-N grid consume (dude L2): enumerate the cell's kept
+    // candidates with candidate pdf 1 (exact exhaustive RIS over a short list).
+    // The shortlist is fixed for a static camera -> no low-frequency swimming.
+    bool usedLightGrid = false;
     {
-        vec3 gridWorldPos = jitterPositionForLightGrid(surf.position, rnd8_4(seed, salt++).xyz);
-        int lightGridBase = cellToArrayIndex(worldToCell(gridWorldPos));
-
-        for (int i = 0; i < INITIAL_SAMPLES; i++)
+        int cascadeLevel;
+        int cellBase = lightGridCellBase(surf.position, cascadeLevel);
+        if (cellBase >= 0)
         {
-            // uniform distribution as a coarse source pdf
-            float rnd = rnd16(seed, salt++);
-            int lightGridArrayIndex = lightGridBase + 
-                clamp(int(rnd * LIGHT_GRID_CELL_SIZE), 0, LIGHT_GRID_CELL_SIZE - 1);
-            Reservoir r = unpackReservoirFromLightGrid(initialLightsGrid[lightGridArrayIndex]);
-
-            if (!isReservoirValid(r))
+            const ShLightInCell hdr = initialLightsGrid[cellBase];
+            const uint n = min(gridCount(hdr), uint(LIGHT_GRID_SLOTS));
+            if (n > 0u)
             {
-                continue;
+                for (uint s = 0u; s < n; s++)
+                {
+                    const ShLightInCell rec = initialLightsGrid[cellBase + int(1u + s)];
+                    uint xi = gridSlotLight(rec);
+                    LightSample lightSample = sampleLight(lightSources[xi], surf.position, pointRnd);
+                    float targetPdf_xi = targetPdfForLightSample(lightSample, surf);
+                    if (targetPdf_xi > 0.0)
+                    {
+                        float rndRis = rnd16(seed, salt++);
+                        updateReservoir(regularReservoir, xi, targetPdf_xi, 1.0, rndRis);
+                    }
+                }
+                usedLightGrid = true;
             }
-
-            uint xi = r.selected;
-            float oneOverSourcePdf_xi = r.weightSum * safePositiveRcp(r.selected_targetPdf);
-
-            LightSample lightSample = sampleLight(lightSources[xi], surf.position, pointRnd);
-            float targetPdf_xi = targetPdfForLightSample(lightSample, surf);
-
-            float rndRis = rnd16(seed, salt++);
-            updateReservoir(regularReservoir, xi, targetPdf_xi, oneOverSourcePdf_xi, rndRis);
         }
     }
-    else
+    if (!usedLightGrid)
 #endif // LIGHT_GRID_ENABLED
     {      
         // Exhaustive RIS (ported from DUDE's restir_di.frag `r_rtReStirDICandidates 0`):

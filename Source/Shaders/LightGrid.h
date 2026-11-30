@@ -1,139 +1,98 @@
-// Copyright (c) 2021-2022 Sultim Tsyrendashiev
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
+// Copyright (c) 2022 Sultim Tsyrendashiev
+// RT light grid: camera-centred cascades (clipmap) + deterministic streaming top-N.
+// Pure helpers only (no descriptor/buffer references): every shader that includes
+// this header defines DESC_SET_GLOBAL_UNIFORM and includes ShaderCommonGLSLFunc.h.
 #ifndef LIGHT_GRID_H_
 #define LIGHT_GRID_H_
 
-#include "Reservoir.h"
-
 #if LIGHT_GRID_ENABLED
 
-#define LIGHT_GRID_INITIAL_SAMPLES 8
-#define LIGHT_GRID_TEMPORAL 1
-#define LIGHT_GRID_CELL_SAMPLING_OFFSET_MULTIPLIER 1.0
+#define LIGHT_GRID_SLOTS       LIGHT_GRID_CELL_SIZE
+#define LIGHT_GRID_RES         LIGHT_GRID_SIZE_X
+#define LIGHT_GRID_PER_CASCADE (LIGHT_GRID_RES * LIGHT_GRID_RES * LIGHT_GRID_RES)
+#define LIGHT_GRID_CASCADES    LIGHT_GRID_CASCADE_COUNT
+#define LIGHT_GRID_CELL_BASE   LIGHT_GRID_CELL_WORLD_SIZE
 
-
-vec3 getGridDelta()
+// ---- cascade geometry (dude lgCascadeOrigin / lgPickCascade; snap = no swim) ----
+float cascadeCellSize( const int c )
 {
-    return vec3(globalUniform.cellWorldSize);
+    return LIGHT_GRID_CELL_BASE * exp2( float( c ) );
 }
 
-vec3 getGridWholeSize()
+vec3 cascadeOrigin( const int c )
 {
-    return getGridDelta() * vec3(LIGHT_GRID_SIZE_X, LIGHT_GRID_SIZE_Y, LIGHT_GRID_SIZE_Z);
+    const float cs = cascadeCellSize( c );
+    return floor( globalUniform.cameraPosition.xyz / cs ) * cs
+           - cs * float( LIGHT_GRID_RES / 2 );
 }
 
-float getCellRadius()
+// Base record offset of the cell containing worldPos; -1 if outside every
+// cascade. cascadeLevel is the smallest containing cascade (0 = finest).
+int lightGridCellBase( const vec3 worldPos, out int cascadeLevel )
 {
-    return length(getGridDelta()) * 0.5;
-}
-
-vec3 getGridCenter()
-{
-    // offset a bit, so camera is in the center of the cell
-    return globalUniform.cameraPosition.xyz + getGridDelta() * 0.5;
-}
-
-vec3 getGridMinExtentWorld()
-{
-    return getGridCenter() - getGridWholeSize() * 0.5;
-}
-
-vec3 getGridMaxExtentWorld()
-{
-    return getGridCenter() + getGridWholeSize() * 0.5;
-}
-
-bool isInsideCell(const vec3 worldPos)
-{
-    return 
-        all(greaterThan(worldPos, getGridMinExtentWorld())) && 
-        all(lessThan(worldPos, getGridMaxExtentWorld()));
-}
-
-vec3 jitterPositionForLightGrid(const vec3 surfPosition, const vec3 rnd)
-{
-    return clamp(
-        surfPosition + (rnd * 2.0 - 1.0) * getCellRadius() * LIGHT_GRID_CELL_SAMPLING_OFFSET_MULTIPLIER,
-        getGridMinExtentWorld(),
-        getGridMaxExtentWorld());
-}
-
-
-vec3 getCellWorldCenter(const ivec3 cellIndex)
-{
-    return getGridMinExtentWorld() + getGridDelta() * (vec3(cellIndex) + 0.5);
-}
-
-ivec3 worldToCell(const vec3 worldPos)
-{
-    return clamp(
-        ivec3((worldPos - getGridMinExtentWorld()) / getGridDelta()),
-        ivec3(0),
-        ivec3(LIGHT_GRID_SIZE_X, LIGHT_GRID_SIZE_Y, LIGHT_GRID_SIZE_Z));
-}
-
-
-int cellToArrayIndex(ivec3 cellIndex)
-{
-    return LIGHT_GRID_CELL_SIZE * (
-        cellIndex.x +
-        cellIndex.y * LIGHT_GRID_SIZE_X +
-        cellIndex.z * LIGHT_GRID_SIZE_X * LIGHT_GRID_SIZE_Y);
-}
-
-ivec3 arrayIndexToCell(int arrayIndex)
-{
-    int c = arrayIndex / LIGHT_GRID_CELL_SIZE;
-    
-    ivec3 cellIndex = 
+    cascadeLevel = -1;
+    for( int c = 0; c < LIGHT_GRID_CASCADES; c++ )
     {
-        (c % (LIGHT_GRID_SIZE_X)),
-        (c % (LIGHT_GRID_SIZE_X * LIGHT_GRID_SIZE_Y)) / LIGHT_GRID_SIZE_X,
-        (c / (LIGHT_GRID_SIZE_X * LIGHT_GRID_SIZE_Y)),
-    };
-
-    return cellIndex;
+        const float cs = cascadeCellSize( c );
+        const vec3 rel = ( worldPos - cascadeOrigin( c ) ) / cs;
+        if( all( greaterThanEqual( rel, vec3( 0.0 ) ) ) &&
+            all( lessThan( rel, vec3( float( LIGHT_GRID_RES ) ) ) ) )
+        {
+            const ivec3 cell = ivec3( rel );
+            const int linear = c * LIGHT_GRID_PER_CASCADE +
+                ( cell.z * LIGHT_GRID_RES + cell.y ) * LIGHT_GRID_RES + cell.x;
+            cascadeLevel = c;
+            return linear * LIGHT_GRID_RECORDS_PER_CELL;
+        }
+    }
+    return -1;
 }
 
-
-Reservoir unpackReservoirFromLightGrid(const ShLightInCell s)
+// World centre of a cell given its linear cell id (used by the fill compute).
+vec3 lightGridCellCenter( const int cellLinear, out int cascadeLevel )
 {
-    Reservoir r;
-    r.selected = s.selected_lightIndex;
-    r.selected_targetPdf = s.selected_targetPdf;
-    r.weightSum = s.weightSum;
-    r.M = 1;
-    return r;
+    cascadeLevel = cellLinear / LIGHT_GRID_PER_CASCADE;
+    const int r = cellLinear - cascadeLevel * LIGHT_GRID_PER_CASCADE;
+    const ivec3 cell = ivec3( r % LIGHT_GRID_RES,
+                              ( r / LIGHT_GRID_RES ) % LIGHT_GRID_RES,
+                              r / ( LIGHT_GRID_RES * LIGHT_GRID_RES ) );
+    return cascadeOrigin( cascadeLevel ) +
+           ( vec3( cell ) + 0.5 ) * cascadeCellSize( cascadeLevel );
 }
 
-// normalized.M must be 1
-ShLightInCell packReservoirToLightGrid(const Reservoir normalized)
+float lightGridCellHalfDiag( const int cascadeLevel )
+{
+    return 0.8660254 * cascadeCellSize( cascadeLevel );
+}
+
+// ---- per-cell record pack/unpack (ShLightInCell = 16 B, reused verbatim) ----
+// Record 0 = header: selected_lightIndex = count (bit 31 = overflow flag),
+//                    selected_targetPdf  = sumImp (consume info / debug).
+// Records 1..n     = slots: selected_lightIndex = light index,
+//                           selected_targetPdf  = importance.
+ShLightInCell makeGridHeader( const uint count, const float sumImp )
 {
     ShLightInCell s;
-    s.selected_lightIndex = normalized.selected;
-    s.selected_targetPdf = normalized.selected_targetPdf;
-    s.weightSum = normalized.weightSum;
+    s.selected_lightIndex = count;
+    s.selected_targetPdf  = sumImp;
+    s.weightSum           = 0.0;
     return s;
 }
 
-#endif // LIGHT_GRID_ENABLED
+ShLightInCell makeGridSlot( const uint lightIndex, const float imp )
+{
+    ShLightInCell s;
+    s.selected_lightIndex = lightIndex;
+    s.selected_targetPdf  = imp;
+    s.weightSum           = 0.0;
+    return s;
+}
 
+uint  gridCount( const ShLightInCell s )    { return s.selected_lightIndex & 0x7FFFFFFFu; }
+bool  gridOverflow( const ShLightInCell s ) { return ( s.selected_lightIndex & 0x80000000u ) != 0u; }
+float gridSumImp( const ShLightInCell s )   { return s.selected_targetPdf; }
+uint  gridSlotLight( const ShLightInCell s ){ return s.selected_lightIndex; }
+float gridSlotImp( const ShLightInCell s )  { return s.selected_targetPdf; }
+
+#endif // LIGHT_GRID_ENABLED
 #endif // LIGHT_GRID_H_

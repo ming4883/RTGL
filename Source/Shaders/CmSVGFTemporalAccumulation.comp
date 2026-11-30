@@ -52,6 +52,12 @@
 #define DESC_SET_GLOBAL_UNIFORM 1
 #include "ShaderCommonGLSLFunc.h"
 
+// Tier A probe: gentler temporal rejection. pow(1-antilag,10) flushed nearly
+// all accumulated history for even moderate gradients; with the dead zone in
+// RtGradients.rgen small MC-noise gradients no longer reach here, and a lower
+// power stops a genuine change from nuking the whole history in one frame.
+#define TEMPORAL_ANTILAG_POWER 4.0
+
 layout(local_size_x = COMPUTE_SVGF_TEMPORAL_GROUP_SIZE_X, local_size_y = COMPUTE_SVGF_TEMPORAL_GROUP_SIZE_X, local_size_z = 1) in;
 
 // Ray Tracing Gems II. Chapter 49: ReBLUR: A Hierarchical Recurrent Denoiser
@@ -120,6 +126,36 @@ void getNeighbourColourMoments( const ivec2 pix, out vec3 mom1, out vec3 mom2 )
             }
 
             const vec3 c = texelFetchUnfilteredDirect( pix + ivec2( xx, yy ) ).rgb;
+
+            mom1 += c;
+            mom2 += c * c;
+        }
+    }
+
+    const float invCount = 1.0 / 8.0;
+    mom1 *= invCount;
+    mom2 *= invCount;
+}
+
+// Tier A probe: indirect-channel twin of getNeighbourColourMoments. The stock
+// helper samples only the DIRECT unfiltered buffer; indirect needs its own 3x3
+// neighbourhood so it can get the same anti-sparkle / NCC the direct branch
+// already has (see the indirect branch in main below).
+void getNeighbourColourMomentsIndir( const ivec2 pix, out vec3 mom1, out vec3 mom2 )
+{
+    mom1 = vec3( 0.0 );
+    mom2 = vec3( 0.0 );
+
+    for( int yy = -1; yy <= 1; yy++ )
+    {
+        for( int xx = -1; xx <= 1; xx++ )
+        {
+            if( xx == 0 && yy == 0 )
+            {
+                continue;
+            }
+
+            const vec3 c = texelFetchUnfilteredIndir( pix + ivec2( xx, yy ) );
 
             mom1 += c;
             mom2 += c * c;
@@ -394,7 +430,7 @@ void main()
         
         // direct diffuse
         {
-            diffHistoryLength *= pow(1.0 - antilagAlpha_Diff, 10);
+            diffHistoryLength *= pow(1.0 - antilagAlpha_Diff, TEMPORAL_ANTILAG_POWER);
             diffHistoryLength = clamp(diffHistoryLength + 1.0, 1.0, 256.0);
 
             const float minAlpha = 0.01;
@@ -455,7 +491,7 @@ void main()
 
         // indirect diffuse
         {
-            indirHistoryLength *= pow(1.0 - antilagAlpha_Indir, 10);
+            indirHistoryLength *= pow(1.0 - antilagAlpha_Indir, TEMPORAL_ANTILAG_POWER);
             indirHistoryLength = clamp(indirHistoryLength + 1.0, 1.0, 256.0);
 
             const float minAlpha = 0.01;
@@ -463,7 +499,37 @@ void main()
 
             alphaColor = mix(alphaColor, 1.0, antilagAlpha_Indir);
 
-            indirAccum = mix(indirPrev, unfilteredIndir, alphaColor);
+            // --- Tier A probe: give indirect the same firefly / NCC treatment
+            //     the direct branch already has. Without it a single bright
+            //     1-spp indirect sample is carried forward frame after frame
+            //     (no anti-sparkle, no neighbourhood clamp): the indirect half
+            //     of the "swimming" in mc_underground.
+            vec3 indirNew  = unfilteredIndir;
+            vec3 indirHist = indirPrev;
+
+            vec3 nbMom1Indir = vec3( 0.0 ), nbMom2Indir = vec3( 0.0 );
+            if( globalUniform.taaAntiSparkle > 0.0 || globalUniform.taaVarianceGamma > 0.0 )
+            {
+                getNeighbourColourMomentsIndir( pix, nbMom1Indir, nbMom2Indir );
+            }
+
+            if( globalUniform.taaAntiSparkle > 0.0 )
+            {
+                const float scale = pow( min( globalUniform.taaAntiSparkle, 1.0 ), -0.25 );
+                indirNew = min( indirNew, scale * nbMom1Indir );
+            }
+
+            if( globalUniform.taaVarianceGamma > 0.0 )
+            {
+                vec3 m1 = nbMom1Indir * ( 8.0 / 9.0 ) + indirNew * ( 1.0 / 9.0 );
+                vec3 m2 = nbMom2Indir * ( 8.0 / 9.0 ) + indirNew * indirNew * ( 1.0 / 9.0 );
+                const vec3 sigma = sqrt( max( vec3( 0.0 ), m2 - m1 * m1 ) );
+                const vec3 mi    = m1 - sigma * globalUniform.taaVarianceGamma;
+                const vec3 ma    = m1 + sigma * globalUniform.taaVarianceGamma;
+                indirHist = clamp( indirHist, mi, ma );
+            }
+
+            indirAccum = mix(indirHist, indirNew, alphaColor);
             indirHistoryLengthAccum = indirHistoryLength;
         }
     }

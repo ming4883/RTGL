@@ -1,113 +1,142 @@
 // Copyright (c) 2021-2022 Sultim Tsyrendashiev
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
+// RT light-grid FILL: one thread per cell, deterministic streaming top-N.
+// No rng / no history -> the kept shortlist is byte-identical frame-to-frame for
+// a static camera, which removes the per-frame candidate-set churn that fed the
+// gradient/antilag loop (the low-frequency "swimming").
 #version 460
 
-#if LIGHT_GRID_ENABLED
-
+// Descriptor-set defines MUST precede ShaderCommonGLSLFunc.h (it uses #ifdef on
+// them), and that header includes ShaderCommonGLSL.h which defines
+// LIGHT_GRID_ENABLED. Therefore the guard below can only come AFTER it.
 #define DESC_SET_GLOBAL_UNIFORM 0
 #define DESC_SET_RANDOM 1
 #define DESC_SET_LIGHT_SOURCES 2
 #define LIGHT_GRID_WRITE
 #include "ShaderCommonGLSLFunc.h"
+
+layout( local_size_x = COMPUTE_LIGHT_GRID_GROUP_SIZE_X, local_size_y = 1, local_size_z = 1 ) in;
+
+#if LIGHT_GRID_ENABLED
 #include "Reservoir.h"
 #include "Random.h"
 #include "Light.h"
 #include "LightGrid.h"
 
-layout(local_size_x = COMPUTE_LIGHT_GRID_GROUP_SIZE_X, local_size_y = 1, local_size_z = 1) in;
-
-void storeLightSample(const Reservoir normalized, int arrayIndex)
+// Cheap, type-robust importance proxy at the cell centre. Light sources are
+// ShLightEncoded; decode color + centre per type (dude: flux * geometry).
+// NB: RTGL hardcodes spot radius 0.05, so getLightWeight()'s solid-angle term
+// would rank spots ~0 -> dropped. Use color*inverse-square(distance) instead.
+float cellLightImportance( const ShLightEncoded enc, const vec3 cellCenter, const float cellHalfDiag )
 {
-    initialLightsGrid[arrayIndex] = packReservoirToLightGrid(normalized);
-}
+    vec3 color;
+    vec3 center;
+    if( enc.lightType == LIGHT_TYPE_SPHERE )
+    {
+        SphereLight l = decodeAsSphereLight( enc );
+        color = l.color;
+        center = l.center;
+    }
+    else if( enc.lightType == LIGHT_TYPE_SPOT )
+    {
+        SpotLight l = decodeAsSpotLight( enc );
+        color = l.color;
+        center = l.center;
+    }
+    else
+    {
+        // directional (index 0) is evaluated separately in RaygenCommon; skip
+        return 0.0;
+    }
 
-Reservoir loadLightSample_Prev(int arrayIndex)
-{
-    Reservoir r = unpackReservoirFromLightGrid(initialLightsGrid_Prev[arrayIndex]);
-    return r;
+    const float lum = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+    if( lum <= 0.0 )
+    {
+        return 0.0;
+    }
+    const vec3 pd = center - cellCenter;
+    const float d2 = max( dot( pd, pd ), cellHalfDiag * cellHalfDiag );
+    // inverse-square proxy, floored so a cell containing the light ranks it full
+    return lum * ( cellHalfDiag * cellHalfDiag ) / d2;
 }
 
 void main()
 {
-    const int arrayIndex = int(gl_GlobalInvocationID.x);
-    const ivec3 cellIndex = arrayIndexToCell(arrayIndex);
-
-    const vec3 cellCenter = getCellWorldCenter(cellIndex);
-    const float cellRadius = getCellRadius();
-
-    const uint seed = getRandomSeed(ivec2(arrayIndex, 0), globalUniform.frameId);
-    uint salt = RANDOM_SALT_LIGHT_GRID_BASE;
-
-    Reservoir regularReservoir = emptyReservoir();
-    for (int i = 0; i < LIGHT_GRID_INITIAL_SAMPLES; i++)
+    const int cellLinear = int( gl_GlobalInvocationID.x );
+    const int totalCells = LIGHT_GRID_CASCADES * LIGHT_GRID_PER_CASCADE;
+    if( cellLinear >= totalCells )
     {
-        // uniform distribution as a coarse source pdf
-        float rnd = rnd16(seed, salt++);
-        uint xi = LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET + clamp(uint(rnd * globalUniform.lightCount), 0, globalUniform.lightCount - 1);
-        float oneOverSourcePdf_xi = globalUniform.lightCount;
-
-        float targetPdf_xi = getLightWeight(lightSources[xi], cellCenter, cellRadius);
-
-        float rndRis = rnd16(seed, salt++);
-        updateReservoir(regularReservoir, xi, targetPdf_xi, oneOverSourcePdf_xi, rndRis);
+        return;
     }
 
+    int cascadeLevel;
+    const vec3 cellCenter = lightGridCellCenter( cellLinear, cascadeLevel );
+    const float cellHalfDiag = lightGridCellHalfDiag( cascadeLevel );
+    const int cellBase = cellLinear * LIGHT_GRID_RECORDS_PER_CELL;
 
-#if LIGHT_GRID_TEMPORAL
-    Reservoir temporal = loadLightSample_Prev(arrayIndex);
-    // renormalize to prevent precision problems
-    normalizeReservoir(temporal, regularReservoir.M * 20);
+    uint  chosenLight[ LIGHT_GRID_SLOTS ];
+    float chosenImp[ LIGHT_GRID_SLOTS ];
+    uint  count = 0u;
+    float minImp = 0.0;
+    uint  minSlot = 0u;
+    bool  overflowed = false;
 
-    float temporalTargetPdf_curSurf = 0.0;
-    if (temporal.selected != LIGHT_INDEX_NONE)
+    // light 0 = directional (handled separately); regular lights are 1..lightCount.
+    for( uint xi = 1u; xi < globalUniform.lightCount + 1u; xi++ )
     {
-        uint selected_curFrame = lightSources_Index_PrevToCur[temporal.selected];
-
-        if (selected_curFrame != UINT32_MAX && selected_curFrame != LIGHT_INDEX_NONE)
+        const float imp = cellLightImportance( lightSources[ xi ], cellCenter, cellHalfDiag );
+        if( !( imp > 0.0 ) )
         {
-            temporalTargetPdf_curSurf = getLightWeight(lightSources[selected_curFrame], cellCenter, cellRadius);
-            temporal.selected = selected_curFrame;
+            continue;
+        }
+
+        if( count < uint( LIGHT_GRID_SLOTS ) )
+        {
+            chosenLight[ count ] = xi;
+            chosenImp[ count ] = imp;
+            count++;
+            if( count == uint( LIGHT_GRID_SLOTS ) )
+            {
+                minImp = chosenImp[ 0 ];
+                minSlot = 0u;
+                for( uint k = 1u; k < uint( LIGHT_GRID_SLOTS ); k++ )
+                {
+                    if( chosenImp[ k ] < minImp ) { minImp = chosenImp[ k ]; minSlot = k; }
+                }
+            }
+        }
+        else
+        {
+            overflowed = true;
+            if( imp > minImp )
+            {
+                chosenLight[ minSlot ] = xi;
+                chosenImp[ minSlot ] = imp;
+                minImp = chosenImp[ 0 ];
+                minSlot = 0u;
+                for( uint k = 1u; k < uint( LIGHT_GRID_SLOTS ); k++ )
+                {
+                    if( chosenImp[ k ] < minImp ) { minImp = chosenImp[ k ]; minSlot = k; }
+                }
+            }
         }
     }
 
-    float rndRis = rnd16(seed, salt++);
+    float sumImp = 0.0;
+    for( uint k = 0u; k < count; k++ )
+    {
+        sumImp += chosenImp[ k ];
+    }
 
-    Reservoir combined;
-    initCombinedReservoir(
-        combined, 
-        regularReservoir);
-    updateCombinedReservoir_newSurf(
-        combined,
-        temporal, temporalTargetPdf_curSurf, rndRis);
-#else
-    Reservoir combined = regularReservoir;
-#endif
-    normalizeReservoir(combined, 1);
-
-
-    storeLightSample(combined, arrayIndex);
+    uint headerCount = count;
+    if( overflowed ) { headerCount |= 0x80000000u; }
+    initialLightsGrid[ cellBase ] = makeGridHeader( headerCount, sumImp );
+    for( uint k = 0u; k < count; k++ )
+    {
+        initialLightsGrid[ cellBase + int( 1u + k ) ] =
+            makeGridSlot( chosenLight[ k ], chosenImp[ k ] );
+    }
 }
 
 #else
-
 void main() {}
-
 #endif // LIGHT_GRID_ENABLED

@@ -440,12 +440,19 @@ CONST = {
 
     "LIGHT_INDEX_NONE"                      : ((1 << 15) - 1),
 
-    "LIGHT_GRID_ENABLED"                    : 0, # no effect on enabling?
-#   "LIGHT_GRID_SIZE_X"                     : 16,
-#   "LIGHT_GRID_SIZE_Y"                     : 16,
-#   "LIGHT_GRID_SIZE_Z"                     : 16,
-#   "LIGHT_GRID_CELL_SIZE"                  : 128,
-#   "COMPUTE_LIGHT_GRID_GROUP_SIZE_X"       : 256,
+    # ---- RT light grid: deterministic streaming top-N + camera-centred cascades ----
+    # No rng, no temporal reuse in the fill -> stable shortlist frame-to-frame.
+    # One thread per cell; each cell keeps LIGHT_GRID_CELL_SIZE highest-importance
+    # lights, stored as 1 header record + CELL_SIZE slot records (ShLightInCell, 16B).
+    "LIGHT_GRID_ENABLED"                    : 1,
+    "LIGHT_GRID_SIZE_X"                     : 16,
+    "LIGHT_GRID_SIZE_Y"                     : 16,
+    "LIGHT_GRID_SIZE_Z"                     : 16,
+    "LIGHT_GRID_CELL_SIZE"                  : 16,
+    "LIGHT_GRID_RECORDS_PER_CELL"           : 17,
+    "LIGHT_GRID_CASCADE_COUNT"              : 4,
+    "LIGHT_GRID_CELL_WORLD_SIZE"            : 24.0,
+    "COMPUTE_LIGHT_GRID_GROUP_SIZE_X"       : 64,
 
     "PORTAL_INDEX_NONE"                     : 63,
     "PORTAL_MAX_COUNT"                      : 63,
