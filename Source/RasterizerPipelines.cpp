@@ -112,6 +112,7 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
     const bool depthWrite      = pipelineState & PipelineStateFlagBits::DEPTH_WRITE;
     const bool isLines         = pipelineState & PipelineStateFlagBits::DRAW_AS_LINES;
     const bool isSkyVisibility = pipelineState & PipelineStateFlagBits::SKY_VISIBILITY;
+    const bool multiplyBlend   = pipelineState & PipelineStateFlagBits::MULTIPLY_BLEND;
 
 
     struct VertSpec
@@ -140,6 +141,7 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
     {
         uint32_t alphaTest;
         uint32_t isSkyVisibility;
+        uint32_t isMultiplyBlend;
     };
     const VkSpecializationMapEntry fragSpecDefinition[] = {
         {
@@ -152,10 +154,16 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
             .offset     = offsetof( FragSpec, isSkyVisibility ),
             .size       = sizeof( FragSpec::isSkyVisibility ),
         },
+        {
+            .constantID = 2,
+            .offset     = offsetof( FragSpec, isMultiplyBlend ),
+            .size       = sizeof( FragSpec::isMultiplyBlend ),
+        },
     };
     const auto fragSpecData = FragSpec{
         .alphaTest       = alphaTest ? 1u : 0u,
         .isSkyVisibility = isSkyVisibility ? 1u : 0u,
+        .isMultiplyBlend = multiplyBlend ? 1u : 0u,
     };
     const auto fragSpecInfo = VkSpecializationInfo{
         .mapEntryCount = std::size( fragSpecDefinition ),
@@ -230,11 +238,33 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
         .stencilTestEnable     = VK_FALSE,
     };
 
+    const bool additiveOneOne = pipelineState & PipelineStateFlagBits::ADDITIVE_ONE_ONE;
+
     VkBlendFactor blendSrc = VK_BLEND_FACTOR_ONE;
     VkBlendFactor blendDst = VK_BLEND_FACTOR_ONE;
     if( translucent )
     {
-        if( additive )
+        if( multiplyBlend )
+        {
+            // Doom 3 `blend filter` / gl_dst_color,gl_zero: multiply the
+            // already-rendered destination by the decal texture
+            // (result.rgb = src.rgb * dst.rgb). White texels are the identity
+            // (transparent); dark texels darken while the destination's
+            // path-traced lighting, normal map and grate detail are preserved.
+            blendSrc = VK_BLEND_FACTOR_DST_COLOR;
+            blendDst = VK_BLEND_FACTOR_ZERO;
+        }
+        else if( additiveOneOne )
+        {
+            // True GL_ONE, GL_ONE: add the fragment color (per-vertex color /
+            // particle fade in RGB times texture RGB) directly to the
+            // destination. Black texels add nothing (transparent). Alpha is
+            // NOT a factor, so the vertex fade is applied exactly once, unlike
+            // the SRC_ALPHA, ONE pipeline which applies it twice.
+            blendSrc = VK_BLEND_FACTOR_ONE;
+            blendDst = VK_BLEND_FACTOR_ONE;
+        }
+        else if( additive )
         {
             blendSrc = VK_BLEND_FACTOR_SRC_ALPHA;
             blendDst = VK_BLEND_FACTOR_ONE;
@@ -245,6 +275,10 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
             blendDst = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         }
     }
+    // A multiply decal contributes no alpha of its own: keep the destination
+    // alpha untouched (applying DST_COLOR/ZERO to alpha is meaningless).
+    const VkBlendFactor blendSrcAlpha = multiplyBlend ? VK_BLEND_FACTOR_ZERO : blendSrc;
+    const VkBlendFactor blendDstAlpha = multiplyBlend ? VK_BLEND_FACTOR_ONE  : blendDst;
     VkPipelineColorBlendAttachmentState colorBlendAttchs[] = {
         // base
         {
@@ -252,8 +286,8 @@ VkPipeline RTGL1::RasterizerPipelines::CreatePipeline( PipelineStateFlags pipeli
             .srcColorBlendFactor = blendSrc,
             .dstColorBlendFactor = blendDst,
             .colorBlendOp        = VK_BLEND_OP_ADD,
-            .srcAlphaBlendFactor = blendSrc,
-            .dstAlphaBlendFactor = blendDst,
+            .srcAlphaBlendFactor = blendSrcAlpha,
+            .dstAlphaBlendFactor = blendDstAlpha,
             .alphaBlendOp        = VK_BLEND_OP_ADD,
             .colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                               VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,

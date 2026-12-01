@@ -46,6 +46,7 @@ rasterizerFragInfo;
 
 layout( constant_id = 0 ) const uint alphaTest       = 0;
 layout( constant_id = 1 ) const uint isSkyVisibility = 0;
+layout( constant_id = 2 ) const uint isMultiplyBlend = 0;
 
 #define ALPHA_THRESHOLD 0.5
 
@@ -68,13 +69,19 @@ void main()
     outColor      = ldrColor;
 
 #if !RS_WORLD_INL_CLASSIC
-    outReactivity = 0.9 * ldrColor.a;
+    // A `blend filter` multiply decal is a pure RGB multiplier: it must not
+    // mark the quad as FSR2-reactive (its screen emission is already zero).
+    outReactivity = isMultiplyBlend != 0 ? 0.0 : 0.9 * ldrColor.a;
 #endif
 
 #if !RS_WORLD_INL_CLASSIC
     // NOTE: ILLUMINATION_VOLUME is enabled, but g_illuminationVolume now stores
     // volumetric in-scatter radiance (written by the emissive injection pass),
     // NOT a per-surface irradiance multiplier. Do not apply it to outColor.
+    // A multiply decal outputs the RAW texture as the blend's source, so the
+    // auto-exposure pre-boost must be skipped: white texels must remain the
+    // exact identity (transparent), never a brightened rectangle.
+    if( isMultiplyBlend == 0 )
     {
         outColor.rgb *= max( vec3( 1 ), tonemapping.avgLuminance );
     }

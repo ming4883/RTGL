@@ -130,6 +130,28 @@ namespace
             }
         }
 
+        // Explicit true GL_ONE, GL_ONE additive blend (Doom 3 `blend add`).
+        // Selected by a dedicated primitive flag instead of the fragile
+        // emissive-epsilon hack above, so no fake surface emission is written.
+        // Self-sufficient: also force TRANSLUCENT so blending is enabled and
+        // depth-write stays off, regardless of other classification paths.
+        if( info.flags & RG_MESH_PRIMITIVE_ADDITIVE_ONE_ONE )
+        {
+            r = r | PipelineStateFlagBits::TRANSLUCENT;
+            r = r | PipelineStateFlagBits::ADDITIVE_ONE_ONE;
+        }
+
+        // Explicit true `gl_dst_color, gl_zero` multiply blend (Doom 3
+        // `blend filter` decals: stains, scorch, skid). Selected by a dedicated
+        // primitive flag so no fake emission / baked coverage alpha is needed.
+        // Self-sufficient: force TRANSLUCENT so blending is enabled and
+        // depth-write stays off.
+        if( info.flags & RG_MESH_PRIMITIVE_MULTIPLY_BLEND )
+        {
+            r = r | PipelineStateFlagBits::TRANSLUCENT;
+            r = r | PipelineStateFlagBits::MULTIPLY_BLEND;
+        }
+
         if( info.flags & RG_MESH_PRIMITIVE_SKY_VISIBILITY )
         {
             r = r | PipelineStateFlagBits::SKY_VISIBILITY;

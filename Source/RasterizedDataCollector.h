@@ -48,8 +48,10 @@ enum class PipelineStateFlagBits
     ADDITIVE       = 1 << 2,
     DEPTH_TEST     = 1 << 3,
     DEPTH_WRITE    = 1 << 4,
-    DRAW_AS_LINES  = 1 << 5,
-    SKY_VISIBILITY = 1 << 6,
+    DRAW_AS_LINES   = 1 << 5,
+    SKY_VISIBILITY  = 1 << 6,
+    ADDITIVE_ONE_ONE = 1 << 7,
+    MULTIPLY_BLEND   = 1 << 8,
 };
 using PipelineStateFlags = uint32_t;
 

@@ -387,6 +387,20 @@ typedef enum RgMeshPrimitiveFlagBits
     RG_MESH_PRIMITIVE_EXPORT_INVERT_NORMALS = 1 << 15,
     RG_MESH_PRIMITIVE_NO_SHADOW             = 1 << 16,
     RG_MESH_PRIMITIVE_NO_MOTION_VECTORS     = 1 << 17,
+    // Draw this TRANSLUCENT primitive with a true additive GL_ONE, GL_ONE
+    // blend: the fragment color (including the per-vertex color / particle
+    // fade in RGB) is added directly to the destination, and black texels add
+    // nothing (transparent). This is Doom 3's native `blend add` semantics.
+    // Unlike the emissive-driven ADDITIVE pipeline (SRC_ALPHA, ONE), alpha is
+    // NOT a factor here, so the vertex-color fade is applied exactly once.
+    RG_MESH_PRIMITIVE_ADDITIVE_ONE_ONE      = 1 << 18,
+    // Draw this TRANSLUCENT primitive with Doom 3's `blend filter`
+    // (gl_dst_color, gl_zero) multiply blend: result = dst.rgb * src.rgb, so
+    // white texels are the identity (transparent) and dark texels darken the
+    // already-rendered destination while preserving its lighting and detail
+    // (unlike an alpha-blended quad that replaces them). No fake emission and
+    // no baked coverage alpha are involved.
+    RG_MESH_PRIMITIVE_MULTIPLY_BLEND        = 1 << 19,
 } RgMeshPrimitiveFlagBits;
 typedef uint32_t RgMeshPrimitiveFlags;
 
