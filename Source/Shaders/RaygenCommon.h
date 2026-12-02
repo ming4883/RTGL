@@ -425,6 +425,26 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
         int cellBase = lightGridCellBase(surf.position, cascadeLevel);
         if (cellBase >= 0)
         {
+            // Frame-stable, world-anchored boundary dither (blocky-shadow fix).
+            // The grid consume makes the denoised estimator piecewise-constant
+            // per clipmap cell: neighbouring cells hold different shortlists,
+            // so lighting steps hard at every cell plane. Jitter the lookup by
+            // up to half a cell with a hash of WORLD position -> the hard step
+            // becomes a static, spatially decorrelated band SVGF can clean.
+            // The hash depends ONLY on surf.position (no frameId, no per-frame
+            // seed), so it is identical every frame -> NO swimming; the RIS
+            // winner still uses the frame-varying `seed` exactly as before.
+            {
+                const float cs = cascadeCellSize( cascadeLevel );
+                const ivec3 q = ivec3( floor( surf.position * 32.0 + 0.5 ) );
+                const uvec3 h = murmurHash33( uvec3( q ) );
+                const vec3  u = vec3( h & 0x00FFFFFFu ) / float( 0x00FFFFFFu );
+                const vec3  jitter = ( u - 0.5 ) * cs;
+                int ditherLevel;
+                const int ditherBase =
+                    lightGridCellBase( surf.position + jitter, ditherLevel );
+                if( ditherBase >= 0 ) { cellBase = ditherBase; }
+            }
             const ShLightInCell hdr = initialLightsGrid[cellBase];
             const uint n = min(gridCount(hdr), uint(LIGHT_GRID_SLOTS));
             if (n > 0u)
