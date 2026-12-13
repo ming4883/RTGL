@@ -1052,6 +1052,17 @@ typedef struct RgDrawFrameIlluminationParams
     // E.g. first-person flashlight.
     // Null, if none.
     const uint64_t* lightUniqueIdIgnoreFirstPersonViewerShadows;
+    // Two-lobe indirect GI: 0 = legacy single-lobe useDiffuse() branch,
+    // 1 = Fresnel/metallic-weighted diffuse+GGX lobe split at every surface.
+    // Default: 0 (A/B switch, exact old frame).
+    RgBool32        enableTwoLobeIndirect;
+    // Minimum probability of choosing the specular lobe, so rough surfaces
+    // still trace occasional GGX bounces. Default 0.1, 0 = fully Fresnel-driven.
+    float           minSpecularLobeProbability;
+    // Source energy clamp for indirect sample radiance BEFORE reservoir
+    // encoding / ReSTIR selection (0 = disabled). Caps boosted emissive hits
+    // so they cannot dominate targetPdf and spread fireflies through reuse.
+    float           indirectSampleRadianceClamp;
 } RgDrawFrameIlluminationParams;
 
 // Can be linked after RgDrawFrameInfo.

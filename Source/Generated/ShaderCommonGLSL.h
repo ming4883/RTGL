@@ -339,6 +339,10 @@ struct ShGlobalUniform
     uint volumeTunePad0;
     uint volumeTunePad1;
     uint volumeTunePad2;
+    uint indirTwoLobeEnable;
+    float indirSpecLobeMinProb;
+    float indirSampleRadianceClamp;
+    uint indirTwoLobePad1;
 };
 
 struct ShGeometryInstance

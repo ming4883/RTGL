@@ -43,6 +43,24 @@ struct ReservoirIndirect
     uint            sampleId;
 };
 
+// Two-lobe indirect GI: the selected sample carries which BRDF lobe produced
+// it. Stored in the top bit of sampleId (word 5 of the 6-word reservoir), so
+// temporal/spatial reuse propagate it without growing the reservoir or
+// changing any struct/ABI. indirectSampleId() clears that bit.
+#define INDIR_LOBE_DIFFUSE   0u
+#define INDIR_LOBE_SPECULAR  1u
+#define INDIR_LOBE_BIT       0x80000000u
+
+uint indirGetLobe( const uint v )
+{
+    return ( v & INDIR_LOBE_BIT ) != 0u ? INDIR_LOBE_SPECULAR : INDIR_LOBE_DIFFUSE;
+}
+
+uint indirWithLobe( const uint v, const uint lobe )
+{
+    return ( v & ~INDIR_LOBE_BIT ) | ( lobe == INDIR_LOBE_SPECULAR ? INDIR_LOBE_BIT : 0u );
+}
+
 // Hash identifying the initial candidate generated at `pix` on `frameIndex`.
 // Must match between pixels only when they truly share one initial candidate.
 uint indirectSampleId( const ivec2 pix, const uint frameIndex )
@@ -51,7 +69,7 @@ uint indirectSampleId( const ivec2 pix, const uint frameIndex )
     h ^= h >> 15; h *= 0x2C1B3C6Du;
     h ^= h >> 12; h *= 0x297A2D39u;
     h ^= h >> 15;
-    return h;
+    return h & ~INDIR_LOBE_BIT; // bit 31 reserved for the lobe tag
 }
 
 
@@ -72,7 +90,37 @@ SampleIndirect createSampleIndirect( const vec3 position, const vec3 normal, con
     s.positionXY   = packHalf2x16( position.xy );
     s.positionZ    = packHalf2x16( vec2( position.z, 0 ) );
     s.normalPacked = encodeNormal( normal );
-    s.radianceE5   = encodeE5B9G9R9( radiance );
+    // Source energy clamp: cap radiance BEFORE it becomes the reservoir's
+    // luminance targetPdf. Otherwise a boosted emissive hit dominates ReSTIR
+    // selection and spreads a firefly through temporal/spatial reuse before
+    // any shading-point clamp can see it. 0 = disabled (exact legacy).
+    //
+    // Preserve chromaticity: scale ALL channels by one factor instead of
+    // clampOutputRadiance's per-channel clamp (which clips the dominant channel
+    // and shifts the hue of saturated emissive fixtures). getMaxChannel is the
+    // right brightness metric here -- getLuminance() under-weights saturated
+    // red (0.0721). Since getLuminance() is a convex combination (weights sum
+    // to 1) and never exceeds getMaxChannel, capping the peak channel also
+    // bounds targetPdfForIndirectSample at the same ceiling.
+    vec3 r = radiance;
+#ifdef DESC_SET_GLOBAL_UNIFORM
+    if( globalUniform.indirSampleRadianceClamp > 0.0 )
+    {
+        if( any( isnan( r ) ) || any( isinf( r ) ) )
+        {
+            r = vec3( 0.0 );
+        }
+        else
+        {
+            const float peak = getMaxChannel( r );
+            if( peak > globalUniform.indirSampleRadianceClamp )
+            {
+                r *= globalUniform.indirSampleRadianceClamp / peak;
+            }
+        }
+    }
+#endif
+    s.radianceE5   = encodeE5B9G9R9( r );
     return s;
 }
 

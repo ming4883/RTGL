@@ -423,6 +423,13 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
         gu->gradientMultIndirect =
             std::clamp( params.indirectDiffuseSensitivityToChange, 0.0f, 1.0f );
         gu->gradientMultSpecular = std::clamp( params.specularSensitivityToChange, 0.0f, 1.0f );
+
+        // Two-lobe indirect GI (A/B). DLL defaults are off, but the app always
+        // supplies these from cvars; the pinned cfg enables them.
+        gu->indirTwoLobeEnable   = params.enableTwoLobeIndirect != 0 ? 1u : 0u;
+        gu->indirSpecLobeMinProb = std::clamp( params.minSpecularLobeProbability, 0.0f, 0.9f );
+        gu->indirSampleRadianceClamp = std::max( 0.0f, params.indirectSampleRadianceClamp );
+        gu->indirTwoLobePad1     = 0;
     }
 
     {

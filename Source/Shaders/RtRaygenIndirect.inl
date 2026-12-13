@@ -87,6 +87,21 @@ layout (constant_id = 1) const uint lightmapLayerIndex = 3;
 #define INDIR_C_CAP_MIN           1.0
 #define INDIR_C_CAP_ALPHA         0.1
 
+#define RANDOM_SALT_LOBE_SELECT 7
+
+// Average Schlick Fresnel reflectance, clamped to [minProb, 0.9]. Shared by
+// processIndirect's lobe selection and the oneOverSourcePdf renormalization so
+// the sampling probability and the estimator weight cannot drift apart.
+float getSpecularLobeProbability( const Surface surf )
+{
+    const float nv = max( dot( surf.normal, surf.toViewerDir ), 0.0 );
+    const vec3  F  = getFresnelSchlick( nv, surf.specularColor );
+    // min is capped at 0.9 so the clamp range is never inverted (min <= max)
+    // and 1.0 - pSpec cannot reach zero in the diffuse renormalization.
+    const float minProb = min( globalUniform.indirSpecLobeMinProb, 0.9 );
+    return clamp( getLuminance( F ), minProb, 0.9 );
+}
+
 bool useDiffuse( const float roughness )
 {
     return roughness >= FAKE_ROUGH_SPECULAR_THRESHOLD;
@@ -181,16 +196,47 @@ vec3 processSecondDiffuseBounce(const uint seed, const Surface surf, const vec3 
     // calculate direct illumination in a hit position
     const vec3 diffuse = processDirectIllumination(seed, hitSurf, 2);
 
-    return (emis + diffuse) * hitSurf.albedo * oneOverPdf;
+    // Emissive radiance is outgoing light emitted by the surface itself; it
+    // must NOT be attenuated by its base color (unlike incoming `diffuse`
+    // irradiance, which is). Otherwise a glowing fixture seen in an indirect
+    // bounce / reflection is darkened twice (HitInfo.inl already folds albedo
+    // into `emission` for the no-`_e`-texture fallback).
+    return (emis + diffuse * hitSurf.albedo) * oneOverPdf;
 }
 
 SampleIndirect processIndirect( const uint seed, const Surface surf, out float oneOverSourcePdf )
 {
+    // Legacy single-lobe estimator (FAKE_ROUGH_SPECULAR_THRESHOLD hack):
+    // one bounce, one BRDF, chosen by a hard roughness cut. Kept intact for
+    // the A/B when globalUniform.indirTwoLobeEnable == 0.
+    const bool twoLobe = globalUniform.indirTwoLobeEnable != 0u;
+    uint lobe = INDIR_LOBE_DIFFUSE;
+
+    if( !twoLobe && useDiffuse( surf.roughness ) )
+    {
+        lobe = INDIR_LOBE_DIFFUSE;
+    }
+    else if( !twoLobe )
+    {
+        lobe = INDIR_LOBE_SPECULAR;
+    }
+    else
+    {
+        const float pSpec = getSpecularLobeProbability( surf );
+        lobe = ( rnd16( seed, RANDOM_SALT_LOBE_SELECT ) < pSpec )
+                   ? INDIR_LOBE_SPECULAR
+                   : INDIR_LOBE_DIFFUSE;
+    }
+
     vec3 bounceDir;
 
-    if( useDiffuse( surf.roughness ) )
+    if( lobe == INDIR_LOBE_DIFFUSE )
     {
         bounceDir = getDiffuseBounce( seed, 1, surf.normal, oneOverSourcePdf );
+        if( twoLobe )
+        {
+            oneOverSourcePdf /= ( 1.0 - getSpecularLobeProbability( surf ) );
+        }
     }
     else
     {
@@ -209,6 +255,10 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
             oneOverDiffusePdf = z / M_PI;
         }
         oneOverSourcePdf *= oneOverDiffusePdf;
+        if( twoLobe )
+        {
+            oneOverSourcePdf /= getSpecularLobeProbability( surf );
+        }
     }
 
     vec3 emis;
@@ -247,12 +297,12 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
     SampleIndirect s = createSampleIndirect( //
         hitSurf.position,
         hitSurf.normal,
-        ( emis + diffuse ) * hitSurf.albedo );
+        emis + diffuse * hitSurf.albedo );
     return s;
 }
 #endif // !RT_FORCE_COMPUTE
 
-vec3 shade(const Surface surf, const SampleIndirect indir, float oneOverPdf)
+vec3 shade(const Surface surf, const SampleIndirect indir, float oneOverPdf, const uint lobe)
 {
     vec3  l  = safeNormalize2( unpackSampleIndirectPosition( indir ) - surf.position, vec3( 0 ) );
     float nl = dot(surf.normal, l);
@@ -264,7 +314,7 @@ vec3 shade(const Surface surf, const SampleIndirect indir, float oneOverPdf)
 
     const vec3 radiance = decodeE5B9G9R9( indir.radianceE5 );
 
-    if( useDiffuse( surf.roughness ) )
+    if( lobe == INDIR_LOBE_DIFFUSE )
     {
         return oneOverPdf * nl * radiance * evalBRDFLambertian(1.0);
     }
@@ -379,7 +429,7 @@ float getIndirDuplicationScore( const ivec2 pix, const uint sampleId )
 
             const uint other = g_indirSampleIdTile[ ( local.y + dy ) * INDIR_DUP_TILE_WIDTH + ( local.x + dx ) ];
 
-            if( other == sampleId )
+            if( ( other & ~INDIR_LOBE_BIT ) == ( sampleId & ~INDIR_LOBE_BIT ) )
             {
                 hits++;
             }
@@ -395,9 +445,26 @@ ReservoirIndirect loadInitialSampleAsReservoir( const ivec2 pix )
     SampleIndirect s         = restirIndirect_LoadInitialSample( pix, oneOverSourcePdf );
     float          targetPdf = targetPdfForIndirectSample( s );
 
+    // The lobe is a deterministic function of (pix, frameId), identical to the
+    // INIT pass's processIndirect selection -- no extra storage needed.
+    uint lobe = INDIR_LOBE_DIFFUSE;
+    if( globalUniform.indirTwoLobeEnable != 0u )
+    {
+        const uint   seed   = getRandomSeed( pix, globalUniform.frameId );
+        const Surface surf  = fetchGbufferSurface( pix );
+        const float  pSpec  = getSpecularLobeProbability( surf );
+        lobe = ( rnd16( seed, RANDOM_SALT_LOBE_SELECT ) < pSpec )
+                   ? INDIR_LOBE_SPECULAR : INDIR_LOBE_DIFFUSE;
+    }
+    else if( !useDiffuse( texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).g ) )
+    {
+        lobe = INDIR_LOBE_SPECULAR;
+    }
+
+    const uint id = indirWithLobe( indirectSampleId( pix, globalUniform.frameId ), lobe );
+
     ReservoirIndirect r = emptyReservoirIndirect();
-    updateReservoirIndirect( r, s, targetPdf, oneOverSourcePdf, 0.5,
-                             indirectSampleId( pix, globalUniform.frameId ) );
+    updateReservoirIndirect( r, s, targetPdf, oneOverSourcePdf, 0.5, id );
     return r;
 }
 
@@ -435,7 +502,17 @@ void main()
     const float depthCur          = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
     const vec2  posPrev           = getPrevScreenPos( framebufMotion_Sampler, pix );
 
-    int spatialSamplesCount = int( SPATIAL_SAMPLES_INDIR * getDiffuseWeight( surf.roughness ) );
+    // Reuse heuristics were calibrated for the single-lobe estimator, where
+    // getDiffuseWeight(roughness) reduced spatial/temporal search on smooth
+    // (specular) surfaces. In two-lobe mode every pixel can emit a diffuse
+    // lobe regardless of roughness, so gate by the Fresnel diffuse probability
+    // instead; otherwise smooth metals get int(2*0.1)=0 spatial samples and
+    // diffuse-lobe radiance never gets reused. Legacy mode keeps the original
+    // roughness-based weight exactly.
+    const float reuseWeight = ( globalUniform.indirTwoLobeEnable != 0u )
+        ? ( 1.0 - getSpecularLobeProbability( surf ) )
+        : getDiffuseWeight( surf.roughness );
+    int spatialSamplesCount = int( SPATIAL_SAMPLES_INDIR * reuseWeight );
 
 
     for( int pixIndex = 0; pixIndex < TEMPORAL_SAMPLES_INDIR; pixIndex++ )
@@ -444,7 +521,7 @@ void main()
         ivec2 pp;
         {
             vec2 rndOffset = rnd8_4( seed, salt++ ).xy * 2.0 - 1.0;
-            rndOffset *= square( getDiffuseWeight( surf.roughness ) );
+            rndOffset *= square( reuseWeight );
 
             pp = ivec2( floor( posPrev +
                                rndOffset * ( pixIndex == 0 ? 0.5 : TEMPORAL_RADIUS_INDIR_MAX ) ) );
@@ -588,9 +665,21 @@ void main()
 
 
 
+    // The selected sample's lobe travels in the top bit of sampleId (set by
+    // loadInitialSampleAsReservoir, carried through temporal/spatial reuse).
+    // In legacy mode the ORIGINAL roughness-based semantics are kept for the
+    // BRDF and the denoiser channel (the new demodulation clamp still applies).
+    const bool twoLobe     = globalUniform.indirTwoLobeEnable != 0u;
+    const uint selectedLobe = indirGetLobe( combined.sampleId );
+    const bool isSpecLobe   = selectedLobe == INDIR_LOBE_SPECULAR;
+    const uint shadingLobe  = twoLobe ? selectedLobe
+                                     : ( useDiffuse( surf.roughness )
+                                             ? INDIR_LOBE_DIFFUSE : INDIR_LOBE_SPECULAR );
+    const bool specChannel  = twoLobe ? isSpecLobe : !useDiffuse( surf.roughness );
+
     // not const: may be clamped by the firefly suppression below
     vec3 indirRadiance =
-        shade( surf, combined.selected, calcSelectedSampleWeightIndirect( combined ) );
+        shade( surf, combined.selected, calcSelectedSampleWeightIndirect( combined ), shadingLobe );
 
     const vec3 surfToHitPoint = unpackSampleIndirectPosition( combined.selected ) - surf.position;
     // Q2RTX-style firefly suppression at the shading point. This is the main
@@ -616,19 +705,33 @@ void main()
         }
 
 
-        // demodulate for denoising: only add indirect specular bounce when !useDiffuse(surf.roughness);
-        // when useDiffuse(surf.roughness) is true, indirRadiance is Lambertian diffuse GI and is already
-        // accumulated via framebufUnfilteredIndir -> filteredIndir.
+        // Demodulate for denoising. In two-lobe mode the sample's LOBE decides
+        // which channel it belongs to (not the surface roughness): a GGX bounce
+        // goes to the specular channel, a Lambert bounce to the indirect
+        // (diffuse) channel. This makes the two disjoint, which is the missing
+        // piece that the FAKE_ROUGH_SPECULAR_THRESHOLD hack approximated.
         vec3 totalSpec = direct;
-        if( !useDiffuse( surf.roughness ) )
+        if( specChannel )
         {
-            totalSpec += demodulateSpecular( indirRadiance, surf.specularColor );
+            // demodulateSpecular divides by max(0.01, specularColor): for a
+            // dielectric (F0=0.04) this amplifies by up to 25x AFTER the
+            // shading-point clampIndirect. Mirror RtRaygenDirect.rgen, which
+            // clamps before demodulating, so a boosted emissive bounce cannot
+            // seed a ~12500 radiance outlier in the specular denoiser channel.
+            vec3 demod = demodulateSpecular( indirRadiance, surf.specularColor );
+            if( globalUniform.clampSpecular > 0.0 )
+            {
+                demod = clampOutputRadiance( demod, globalUniform.clampSpecular );
+            }
+            totalSpec += demod;
         }
         imageStoreUnfilteredSpecular( pix, totalSpec );
     }
 
     {
-        imageStoreUnfilteredIndir( pix, indirRadiance );
+        // Legacy path wrote specular-lobe radiance here unconditionally; in
+        // two-lobe mode each sample lands in exactly one channel instead.
+        imageStoreUnfilteredIndir( pix, ( twoLobe && isSpecLobe ) ? vec3( 0.0 ) : indirRadiance );
     }
 }
 #endif // RT_RAYGEN_INDIRECT_FINAL

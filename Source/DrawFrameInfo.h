@@ -299,6 +299,9 @@ namespace detail
             .specularSensitivityToChange                 = 0.5f,
             .polygonalLightSpotlightFactor               = 2.0f,
             .lightUniqueIdIgnoreFirstPersonViewerShadows = nullptr,
+            .enableTwoLobeIndirect                       = false,
+            .minSpecularLobeProbability                  = 0.1f,
+            .indirectSampleRadianceClamp                 = 0.0f,
         };
     };
 

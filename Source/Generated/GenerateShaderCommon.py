@@ -701,6 +701,17 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_UINT32,       1,      "volumeTunePad0",                1),
     (TYPE_UINT32,       1,      "volumeTunePad1",                1),
     (TYPE_UINT32,       1,      "volumeTunePad2",                1),
+    # ---- two-lobe indirect GI (Fresnel/metallic-weighted lobe split) ----
+    # Appended as ONE 16-byte-aligned group (4 x 4 bytes = 16): existing
+    # offsets unchanged, sizeof(ShGlobalUniform) grows by exactly 16.
+    # 0 = legacy single-lobe useDiffuse() branch, 1 = two-lobe sampling.
+    (TYPE_UINT32,       1,      "indirTwoLobeEnable",            1),
+    (TYPE_FLOAT32,      1,      "indirSpecLobeMinProb",          1),
+    # Source energy clamp: cap radiance BEFORE encodeE5B9G9R9 so ReSTIR's
+    # luminance targetPdf cannot be dominated by a boosted emissive hit.
+    # 0 = disabled (exact legacy behaviour).
+    (TYPE_FLOAT32,      1,      "indirSampleRadianceClamp",      1),
+    (TYPE_UINT32,       1,      "indirTwoLobePad1",              1),
 ]
 
 GEOM_INSTANCE_STRUCT = [
