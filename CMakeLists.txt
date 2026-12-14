@@ -423,6 +423,59 @@ target_include_directories(GlazeWrapper PRIVATE "Include")
 target_link_libraries(GlazeWrapper PRIVATE glaze::glaze)
 target_link_libraries(RayTracedGL1 PRIVATE GlazeWrapper)
 
+# ---- Vendored NVIDIA NRD v4.18 (MIT) ----
+# Vendor-neutral real-time denoisers (AMD / cross-platform). Graphics-API-free C++
+# library plus 31 prebuilt embedded SPIR-V compute shader blobs; the host-side Vulkan
+# translation layer (NRDIntegration.cpp) will consume its InstanceDesc / dispatch list.
+# Built as its own static target because its compile definitions (embed flags, register
+# shifts, normal/roughness encoding) must mirror the config the vendored SPIR-V was
+# generated with, and must not leak into the rest of the build (README-DUDE.md).
+add_library(nrd STATIC
+    "Source/NRD/Source/InstanceImpl.cpp"
+    "Source/NRD/Source/Reblur.cpp"
+    "Source/NRD/Source/Reference.cpp"
+    "Source/NRD/Source/Relax.cpp"
+    "Source/NRD/Source/Sigma.cpp"
+    "Source/NRD/Source/Timer.cpp"
+    "Source/NRD/Source/Wrapper.cpp"
+    "Source/NRD/ShaderMake/ShaderBlob.cpp")
+set_target_properties(nrd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(nrd PUBLIC "Source/NRD/Include")
+target_include_directories(nrd PRIVATE
+    "Source/NRD"
+    "Source/NRD/Shaders"
+    "Source/NRD/MathLib"
+    "Source/NRD/Resources")
+target_compile_features(nrd PUBLIC cxx_std_17)
+# MUST mirror NRDConfig.hlsli / the prebuilt SPIR-V (README-DUDE.md)
+target_compile_definitions(nrd PRIVATE
+    NRD_EMBEDS_SPIRV_SHADERS=1
+    NRD_EMBEDS_DXIL_SHADERS=0
+    NRD_EMBEDS_DXBC_SHADERS=0
+    SPIRV_SREG_OFFSET=0
+    SPIRV_BREG_OFFSET=2
+    SPIRV_UREG_OFFSET=3
+    SPIRV_TREG_OFFSET=20
+    NRD_NORMAL_ENCODING=2
+    NRD_ROUGHNESS_ENCODING=1
+    NRD_SUPPORTS_VIEWPORT_OFFSET=0
+    NRD_SUPPORTS_CHECKERBOARD=1
+    NRD_SUPPORTS_HISTORY_CONFIDENCE=1
+    NRD_SUPPORTS_DISOCCLUSION_THRESHOLD_MIX=1
+    NRD_SUPPORTS_ANTIFIREFLY=1
+    NRD_SUPPORTS_QUAD_INTRINSICS=1
+    REBLUR_PERFORMANCE_MODE=0)
+target_compile_definitions(nrd PUBLIC NRD_STATIC_LIBRARY=1)
+if(NOT MSVC)
+    target_compile_options(nrd PRIVATE -mssse3 -fPIC -fvisibility=hidden
+        -Wno-missing-field-initializers)
+endif()
+if(MINGW)
+    target_compile_options(nrd PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/Source/NRD/dude_mingw_abs.h")
+endif()
+# The integration layer includes "NRD.h" via nrd's PUBLIC include; linked into the DLL.
+target_link_libraries(RayTracedGL1 PRIVATE nrd)
+
 if (RG_WITH_EXAMPLES)
     message(STATUS "RG_WITH_EXAMPLES enabled")
     add_definitions(-DASSET_DIRECTORY="../")

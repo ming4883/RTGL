@@ -168,6 +168,7 @@ private:
     VkFence outOfFrameFences[ MAX_FRAMES_IN_FLIGHT ] = {};
 
     bool m_supportsRayQueryAndPositionFetch{ false };
+    bool m_supportsComputeShaderDerivatives{ false };
 
     std::shared_ptr< PhysicalDevice > physDevice;
     std::shared_ptr< Queues >         queues;

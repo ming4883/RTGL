@@ -31,6 +31,7 @@
 #include "DX12_Interop.h"
 
 #include "Generated/ShaderCommonC.h"
+#include "NrdVkFeatures.h"
 
 #ifdef RG_USE_DX12
     #include <d3d12.h>
@@ -921,6 +922,14 @@ void RTGL1::VulkanDevice::CreateDevice()
     }
     g_supportsPositionFetch = m_supportsRayQueryAndPositionFetch;
 
+    // NRD's vendored SPIR-V was built with NRD_SUPPORTS_QUAD_INTRINSICS=1 and uses
+    // OpGroupNonUniformQuadSwap / ComputeDerivativeGroupQuadsKHR, so the device needs
+    // VK_KHR_compute_shader_derivatives (computeDerivativeGroupQuads). Vendor-neutral:
+    // supported by AMD (RADV / AMDVLK / Windows) and NVIDIA alike. If unavailable, the
+    // NRD integration must refuse to create its instance (Stage 0 gate of the NRD plan).
+    m_supportsComputeShaderDerivatives =
+        l_supported( VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME );
+
 
     VkPhysicalDeviceFeatures features = {
         .robustBufferAccess                      = 1,
@@ -1045,9 +1054,22 @@ void RTGL1::VulkanDevice::CreateDevice()
         .rayQuery = 1,
     };
 
+    void* rtChain = selectPtr( m_supportsRayQueryAndPositionFetch, &rtQueryFeatures, &asFeatures );
+
+    // Head of the feature pNext chain: NRD needs quad derivatives in compute shaders.
+    // Only enabled when the extension is present; the struct is ABI-identical to the
+    // NV original (see NrdVkFeatures.h), so both SDK generations work.
+    auto computeDerivativesFeatures = VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR{
+        .sType                         = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
+        .pNext                         = rtChain,
+        .computeDerivativeGroupQuads   = m_supportsComputeShaderDerivatives ? 1u : 0u,
+        .computeDerivativeGroupLinear  = 0u,
+    };
+
     auto physicalDeviceFeatures2 = VkPhysicalDeviceFeatures2{
         .sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext    = selectPtr( m_supportsRayQueryAndPositionFetch, &rtQueryFeatures, &asFeatures ),
+        .pNext    = selectPtr( m_supportsComputeShaderDerivatives,
+                               &computeDerivativesFeatures, rtChain ),
         .features = features,
     };
 
@@ -1072,6 +1094,14 @@ void RTGL1::VulkanDevice::CreateDevice()
     {
         deviceExtensions.push_back( VK_KHR_RAY_QUERY_EXTENSION_NAME );
         deviceExtensions.push_back( VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME );
+    }
+
+    // NRD (vendored SPIR-V, NRD_SUPPORTS_QUAD_INTRINSICS=1) requires quad derivatives
+    // in compute shaders. Enabled only if the driver advertises it; NRD integration
+    // checks m_supportsComputeShaderDerivatives before CreateInstance.
+    if( m_supportsComputeShaderDerivatives )
+    {
+        deviceExtensions.push_back( VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME );
     }
 
     if( auto d = DLSS2::RequiredVulkanExtensions_Device( physDevice->Get() ) )
