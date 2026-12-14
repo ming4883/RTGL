@@ -1,0 +1,91 @@
+// Copyright (c) 2020-2021 Sultim Tsyrendashiev
+// MIT License
+//
+// Stage 3 Prepass B: produce NRD IN_DIFF_RADIANCE_HITDIST /
+// IN_SPEC_RADIANCE_HITDIST from RTGL's demodulated, disjoint SVGF channels.
+// Fullscreen compute, full render resolution (checkerboardMode = OFF).
+//
+// RTGL's two-lobe FINAL pass writes three E5B9G9R9-packed (r32ui) channels:
+//   UNFILTERED_DIRECT   (15): direct diffuse irradiance (demodulated by albedo)
+//   UNFILTERED_SPECULAR (16): direct + indirect specular, demodulated by specularColor
+//   UNFILTERED_INDIR    (17): indirect diffuse irradiance (demodulated by albedo)
+// NRD expects RADIANCE, so this pass re-modulates with the same factors the SVGF
+// composite (CmSVGFAtrous.comp:307-313) uses:
+//   ro_d = albedo * (1 - metallic),  ro_s = getSpecularColor(albedo, metallic)
+//   diffRadiance  = (direct + indirect) * ro_d
+//   specRadiance  = specular * ro_s
+// and packs radiance + normalized hit distance via REBLUR_FrontEnd_PackRadianceAndNormHitDist
+// (YCoCg + normHitDist in .a).
+// hitT comes from framebufViewDirection.w, written by the FINAL pass only where the
+// indirect is brighter than the direct term, so it is partial; a companion full-res
+// hitT image (nrdHitT) written by the same prepass is used when available. For now we
+// read .w directly and treat 0 / NaN as an invalid (0) normalized hit distance.
+
+#version 460
+
+#define DESC_SET_FRAMEBUFFERS 0
+#define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_NRD_GUIDES 2
+#include "ShaderCommonGLSLFunc.h"
+#include "BRDF.h"
+#include "NRDFrontEnd.glsl"
+
+layout( local_size_x = 16, local_size_y = 16, local_size_z = 1 ) in;
+
+// Dedicated output set (standalone NRD guide images).
+layout( set = DESC_SET_NRD_GUIDES, binding = 2, rgba16f ) uniform writeonly image2D nrdInDiffRadianceHitDist;
+layout( set = DESC_SET_NRD_GUIDES, binding = 3, rgba16f ) uniform writeonly image2D nrdInSpecRadianceHitDist;
+
+// REBLUR hit-distance normalization parameters {A, B, C} with
+// f = (A + viewZ*B) * lerp(C, 1, specMagicCurve), tuned for Doom world units.
+// Scaled by a host-side unit conversion through the same viewZ used for IN_VIEWZ.
+const vec3 HIT_DIST_PARAMS = vec3( 3.0, 0.1, 10.0 );
+
+void main()
+{
+    const ivec2 pix = ivec2( gl_GlobalInvocationID.xy );
+    if( pix.x >= int( globalUniform.renderWidth ) ||
+        pix.y >= int( globalUniform.renderHeight ) )
+    {
+        return;
+    }
+
+    // The FINAL pass (RtRaygenIndirect.inl) and the primary G-buffer are dispatched
+    // at full renderWidth x renderHeight, so every channel below is indexed by the
+    // full-res pix (NOT the checkerboard pix grid used inside CmSVGFAtrous.comp for
+    // its own atrous-neighbour logic).
+    const vec3  albedo    = texelFetch( framebufAlbedo_Sampler, pix, 0 ).rgb;
+    const vec2  mr        = texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).xy;
+    const float metallic  = mr.x;
+    const float roughness = clamp( mr.y, 0.0, 1.0 );
+
+    // Demodulated irradiance (E5B9G9R9 shared-exponent decode).
+    const vec3 direct   = texelFetchUnfilteredDirect( pix );
+    const vec3 specular = texelFetchUnfilteredSpecular( pix );
+    const vec3 indirect = texelFetchUnfilteredIndir( pix );
+
+    const vec3 ro_s = getSpecularColor( albedo, metallic );
+    const vec3 ro_d = albedo * ( 1.0 - metallic );
+
+    // Recombine into radiance (undo the demodulation NRD must not see).
+    const vec3 diffRadiance = ( direct + indirect ) * ro_d;
+    const vec3 specRadiance = specular * ro_s;
+
+    // viewZ reconstructed identically to CmNRDGuides.comp (depth is ray length).
+    const float t       = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
+    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, pix, 0 ).xyz;
+    const vec3  forward = -normalize( mat3( globalUniform.invView ) * vec3( 0.0, 0.0, 1.0 ) );
+    const float viewZ  = clamp( t * abs( dot( rayDir, forward ) ), NRD_EPS, NRD_FP16_MAX );
+
+    // Partial hit distance (FINAL pass writes length(surfToHitPoint) only where the
+    // indirect outranks the direct term). Sanitized below by the pack helper.
+    const vec4  rayInfo = texelFetch( framebufViewDirection_Sampler, pix, 0 );
+    const float hitT    = rayInfo.w;
+    const float normHitDist = REBLUR_FrontEnd_GetNormHitDist( hitT, viewZ,
+                                                              HIT_DIST_PARAMS, roughness );
+
+    imageStore( nrdInDiffRadianceHitDist, pix,
+                REBLUR_FrontEnd_PackRadianceAndNormHitDist( diffRadiance, normHitDist ) );
+    imageStore( nrdInSpecRadianceHitDist, pix,
+                REBLUR_FrontEnd_PackRadianceAndNormHitDist( specRadiance, normHitDist ) );
+}

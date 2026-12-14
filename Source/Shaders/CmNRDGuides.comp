@@ -1,0 +1,67 @@
+// Copyright (c) 2020-2021 Sultim Tsyrendashiev
+// MIT License
+//
+// Stage 3 Prepass A: produce NRD IN_NORMAL_ROUGHNESS and IN_VIEWZ from RTGL's
+// existing G-buffer images. Fullscreen compute, full render resolution.
+// Reads (samplers from DESC_SET_FRAMEBUFFERS):
+//   framebufNormal            (R32_UINT, view-space packed normal)
+//   framebufMetallicRoughness (RG8_UNORM, .g = roughness)
+//   framebufDepthWorld        (R16F, ray/path length, NOT viewZ)
+//   framebufViewDirection     (RGBA16F, .xyz = ray direction, .w = partial hitT)
+// Writes (storage images in DESC_SET_NRD_GUIDES):
+//   nrdInNormalRoughness      (A2B10G10R10_UNORM_PACK32)
+//   nrdInViewZ                (R16F)
+// Uses globalUniform.invView to rotate view-space normals into world space.
+
+#version 460
+
+#define DESC_SET_FRAMEBUFFERS 0
+#define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_NRD_GUIDES 2
+#include "ShaderCommonGLSLFunc.h"
+#include "NRDFrontEnd.glsl"
+
+layout( local_size_x = 16, local_size_y = 16, local_size_z = 1 ) in;
+
+// Dedicated output set for the standalone NRD guide images (not part of Framebuffers).
+layout( set = DESC_SET_NRD_GUIDES, binding = 0, rgb10_a2 ) uniform writeonly image2D nrdInNormalRoughness;
+layout( set = DESC_SET_NRD_GUIDES, binding = 1, r16f ) uniform writeonly image2D nrdInViewZ;
+
+void main()
+{
+    const ivec2 pix = ivec2( gl_GlobalInvocationID.xy );
+    if( pix.x >= int( globalUniform.renderWidth ) ||
+        pix.y >= int( globalUniform.renderHeight ) )
+    {
+        return;
+    }
+
+    // --- IN_NORMAL_ROUGHNESS ---
+    // decodeNormal returns a view-space normal (packed oct, ShaderCommonGLSLFunc.h:438).
+    const vec3 Nview = decodeNormal( texelFetch( framebufNormal_Sampler, pix, 0 ).r );
+    // invView is the camera-to-world matrix; its upper 3x3 is a pure rotation, so
+    // mat3( invView ) * Nview gives the world-space normal NRD expects.
+    const vec3 Nworld = normalize( mat3( globalUniform.invView ) * Nview );
+    float      roughness = texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).g;
+
+    // RTGL stores roughness already linear; NRD_FrontEnd_PackNormalAndRoughness
+    // applies the SQRT_LINEAR encode (roughness = sqrt(linear)) internally.
+    roughness = clamp( roughness, 0.0, 1.0 );
+    imageStore( nrdInNormalRoughness,
+                pix,
+                NRD_FrontEnd_PackNormalAndRoughness( Nworld, roughness, 0.0 ) );
+
+    // --- IN_VIEWZ ---
+    // framebufDepthWorld holds the traced path length (RaygenPrimary.inl), which is
+    // the ray-parameter t, not the camera-space Z. Reconstruct viewZ = t * dot(rayDir, forward).
+    // framebufViewDirection.xyz is the (normalized) camera ray direction; for a
+    // perspective camera, forward = invView's -Z axis (view direction).
+    const float t      = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
+    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, pix, 0 ).xyz;
+    const vec3  forward = -normalize( mat3( globalUniform.invView ) * vec3( 0.0, 0.0, 1.0 ) );
+    // NRD wants positive viewZ (distance along the view axis), denoisingRange-capable.
+    float       viewZ  = max( t * abs( dot( rayDir, forward ) ), NRD_EPS );
+    // R16F storage max ~65504; viewZScale (CommonSettings) can lift it back for NRD.
+    viewZ = min( viewZ, NRD_FP16_MAX );
+    imageStore( nrdInViewZ, pix, vec4( viewZ, 0.0, 0.0, 0.0 ) );
+}

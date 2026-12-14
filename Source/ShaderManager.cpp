@@ -119,6 +119,9 @@ static ShaderModuleDefinition G_SHADERS[] =
     { "EffectVHS",                  "EfVHS.comp.spv"                        },
     { "EffectDither",               "EfDither.comp.spv"                     },
     { "EffectHDRPrepare",           "EfHDRPrepare.comp.spv"                 },
+    // Stage 3 NRD guide-buffer prepasses (standalone, no framebuffer-array change)
+    { "CNRDGuides",                 "CmNRDGuides.comp.spv"                  },
+    { "CNRDRadiance",               "CmNRDRadiance.comp.spv"                },
 };
 
 // clang-format on
