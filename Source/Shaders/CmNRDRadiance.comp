@@ -50,19 +50,23 @@ void main()
         return;
     }
 
-    // The FINAL pass (RtRaygenIndirect.inl) and the primary G-buffer are dispatched
-    // at full renderWidth x renderHeight, so every channel below is indexed by the
-    // full-res pix (NOT the checkerboard pix grid used inside CmSVGFAtrous.comp for
-    // its own atrous-neighbour logic).
+    // RTGL stores the G-buffer / FINAL-pass channels in a CHECKERBOARD-PACKED
+    // layout inside renderWidth x renderHeight images: for a full-res logical
+    // pixel P their data lives at getCheckerboardPix(P) (RaygenPrimary.inl:347-348,
+    // 424-435; RtRaygenIndirect.inl:728-734). Albedo is the exception: it is
+    // written at the regular (full-res) coordinate, so it stays on pix. Our
+    // output guide images are full-res logical (NRD checkerboardMode = OFF).
+    const ivec2 cbPix = getCheckerboardPix( pix );
+
     const vec3  albedo    = texelFetch( framebufAlbedo_Sampler, pix, 0 ).rgb;
-    const vec2  mr        = texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).xy;
+    const vec2  mr        = texelFetch( framebufMetallicRoughness_Sampler, cbPix, 0 ).xy;
     const float metallic  = mr.x;
     const float roughness = clamp( mr.y, 0.0, 1.0 );
 
     // Demodulated irradiance (E5B9G9R9 shared-exponent decode).
-    const vec3 direct   = texelFetchUnfilteredDirect( pix );
-    const vec3 specular = texelFetchUnfilteredSpecular( pix );
-    const vec3 indirect = texelFetchUnfilteredIndir( pix );
+    const vec3 direct   = texelFetchUnfilteredDirect( cbPix );
+    const vec3 specular = texelFetchUnfilteredSpecular( cbPix );
+    const vec3 indirect = texelFetchUnfilteredIndir( cbPix );
 
     const vec3 ro_s = getSpecularColor( albedo, metallic );
     const vec3 ro_d = albedo * ( 1.0 - metallic );
@@ -72,14 +76,14 @@ void main()
     const vec3 specRadiance = specular * ro_s;
 
     // viewZ reconstructed identically to CmNRDGuides.comp (depth is ray length).
-    const float t       = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
-    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, pix, 0 ).xyz;
+    const float t       = texelFetch( framebufDepthWorld_Sampler, cbPix, 0 ).r;
+    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, cbPix, 0 ).xyz;
     const vec3  forward = -normalize( mat3( globalUniform.invView ) * vec3( 0.0, 0.0, 1.0 ) );
     const float viewZ  = clamp( t * abs( dot( rayDir, forward ) ), NRD_EPS, NRD_FP16_MAX );
 
     // Partial hit distance (FINAL pass writes length(surfToHitPoint) only where the
     // indirect outranks the direct term). Sanitized below by the pack helper.
-    const vec4  rayInfo = texelFetch( framebufViewDirection_Sampler, pix, 0 );
+    const vec4  rayInfo = texelFetch( framebufViewDirection_Sampler, cbPix, 0 );
     const float hitT    = rayInfo.w;
     const float normHitDist = REBLUR_FrontEnd_GetNormHitDist( hitT, viewZ,
                                                               HIT_DIST_PARAMS, roughness );

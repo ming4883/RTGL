@@ -122,6 +122,7 @@ static ShaderModuleDefinition G_SHADERS[] =
     // Stage 3 NRD guide-buffer prepasses (standalone, no framebuffer-array change)
     { "CNRDGuides",                 "CmNRDGuides.comp.spv"                  },
     { "CNRDRadiance",               "CmNRDRadiance.comp.spv"                },
+    { "CNRDComposite",              "CmNRDComposite.comp.spv"               },
 };
 
 // clang-format on

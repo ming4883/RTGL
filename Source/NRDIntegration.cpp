@@ -560,6 +560,65 @@ void NRDIntegration::SetUserView( nrd::ResourceType type, VkImageView view )
     }
 }
 
+bool NRDIntegration::UpdateSettings( const FrameSettings& s )
+{
+    if( instance == nullptr )
+    {
+        return false;
+    }
+
+    // CommonSettings: NRD expects column-major, column-vector matrices with
+    // non-jittered projection. RTGL stores its matrices as float[16] in the same
+    // (column-major) convention used by GLSL mat4, so a direct memcpy is correct.
+    nrd::CommonSettings cs = {};
+    if( s.viewToClip )     { std::memcpy( cs.viewToClipMatrix, s.viewToClip, sizeof( cs.viewToClipMatrix ) ); }
+    if( s.viewToClipPrev ) { std::memcpy( cs.viewToClipMatrixPrev, s.viewToClipPrev, sizeof( cs.viewToClipMatrixPrev ) ); }
+    if( s.worldToView )    { std::memcpy( cs.worldToViewMatrix, s.worldToView, sizeof( cs.worldToViewMatrix ) ); }
+    if( s.worldToViewPrev ){ std::memcpy( cs.worldToViewMatrixPrev, s.worldToViewPrev, sizeof( cs.worldToViewMatrixPrev ) ); }
+    cs.motionVectorScale[ 0 ] = s.motionVectorScale[ 0 ];
+    cs.motionVectorScale[ 1 ] = s.motionVectorScale[ 1 ];
+    cs.motionVectorScale[ 2 ] = s.motionVectorScale[ 2 ];
+    cs.cameraJitter[ 0 ]     = s.cameraJitter[ 0 ];
+    cs.cameraJitter[ 1 ]     = s.cameraJitter[ 1 ];
+    cs.cameraJitterPrev[ 0 ] = s.cameraJitterPrev[ 0 ];
+    cs.cameraJitterPrev[ 1 ] = s.cameraJitterPrev[ 1 ];
+    cs.resourceSize[ 0 ] = cs.resourceSizePrev[ 0 ] = cs.rectSize[ 0 ] = cs.rectSizePrev[ 0 ] = s.width;
+    cs.resourceSize[ 1 ] = cs.resourceSizePrev[ 1 ] = cs.rectSize[ 1 ] = cs.rectSizePrev[ 1 ] = s.height;
+    cs.viewZScale       = s.viewZScale;
+    cs.denoisingRange   = s.denoisingRange;
+    cs.timeDeltaBetweenFrames = s.timeDelta;
+    cs.frameIndex       = s.frameIndex;
+    cs.accumulationMode = s.resetHistory ? nrd::AccumulationMode::CLEAR_AND_RESTART
+                                          : nrd::AccumulationMode::CONTINUE;
+    cs.isMotionVectorInWorldSpace = false;
+    cs.enableValidation = s.enableValidation;
+
+    if( nrd::SetCommonSettings( *instance, cs ) != nrd::Result::SUCCESS )
+    {
+        return false;
+    }
+
+    // ReblurSettings for the single REBLUR_DIFFUSE_SPECULAR denoiser (identifier 0).
+    nrd::ReblurSettings rs = {};
+    if( s.maxAccumulatedFrameNum > 0 )
+    {
+        rs.maxAccumulatedFrameNum = std::min( s.maxAccumulatedFrameNum,
+                                              nrd::REBLUR_MAX_HISTORY_FRAME_NUM );
+    }
+    // The hit-distance normalization is unit-dependent (Doom units vs NRD's
+    // meter-based defaults). A/B/C are scaled together by the host cvar.
+    const float k = s.hitDistanceScale;
+    rs.hitDistanceParameters.A *= k;
+    rs.hitDistanceParameters.B *= k;
+    rs.hitDistanceParameters.C *= k;
+
+    if( nrd::SetDenoiserSettings( *instance, 0, &rs ) != nrd::Result::SUCCESS )
+    {
+        return false;
+    }
+    return true;
+}
+
 bool NRDIntegration::RecordDispatches( VkCommandBuffer        cmd,
                                        uint32_t               frameIndex,
                                        const nrd::Identifier* ids,

@@ -149,6 +149,11 @@ VkCommandBuffer RTGL1::VulkanDevice::BeginFrame( const RgStartFrameInfo& info )
         framebuffers->PrepareForSize( renderResolution.GetResolutionState(),
                                       ( swapchain->WithDXGI() ) );
 
+        // Stage 4: keep the NRD instance / guide / OUT images in sync with the
+        // render resolution (no-op when unchanged and ready). If the device lacks
+        // VK_KHR_compute_shader_derivatives, Create() fails and we stay on A-SVGF.
+        nrdDenoiser->PrepareForSize( renderResolution.Width(), renderResolution.Height() );
+
         m_pixelated = resolution.pixelizedRenderSizeEnable
                           ? std::optional{ resolution.pixelizedRenderSize }
                           : std::nullopt;
@@ -779,7 +784,29 @@ auto RTGL1::VulkanDevice::Render( VkCommandBuffer& cmd, const RgDrawFrameInfo& d
                                                           *rasterizer->GetRenderCubemap(),
                                                           *portalList,
                                                           *volumetric );
-        denoiser->Denoise( cmd, frameIndex, uniform );
+        // Stage 4 A/B gate: rt_denoiser 1 -> vendored NRD (guide prepasses +
+        // REBLUR_DIFFUSE_SPECULAR dispatches + composite). 0 (default) or an
+        // unavailable NRD instance -> the existing A-SVGF path, byte-identical.
+        const auto& illumNrd = pnext::get< RgDrawFrameIlluminationParams >( drawInfo );
+        bool        nrdDone  = false;
+        if( illumNrd.enableNrdDenoiser && nrdDenoiser->IsReady() )
+        {
+            NRDDenoiserParams p = {};
+            p.resetHistory             = resetHistory;
+            p.enableValidation         = illumNrd.nrdEnableValidation != 0;
+            p.maxAccumulatedFrameNum   = illumNrd.nrdMaxAccumulatedFrameNum;
+            p.hitDistanceScale         = illumNrd.nrdHitDistanceScale;
+            // Doom units vs NRD's meter-based defaults: rayLength is the tracing
+            // range (GlobalUniform::rayLength, clamped in FillGlobalUniform).
+            p.denoisingRange           = uniform->GetData()->rayLength;
+            p.motionVectorScale[ 0 ]   = 1.0f;
+            p.motionVectorScale[ 1 ]   = 1.0f;
+            nrdDone = nrdDenoiser->Record( cmd, frameIndex, p );
+        }
+        if( !nrdDone )
+        {
+            denoiser->Denoise( cmd, frameIndex, uniform );
+        }
         volumetric->ProcessScattering(
             cmd, frameIndex, *uniform, *blueNoise, *framebuffers, volumetricMaxHistoryLen );
         tonemapping->CalculateExposure( cmd, frameIndex, uniform );

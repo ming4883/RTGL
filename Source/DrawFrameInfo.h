@@ -302,6 +302,10 @@ namespace detail
             .enableTwoLobeIndirect                       = false,
             .minSpecularLobeProbability                  = 0.1f,
             .indirectSampleRadianceClamp                 = 0.0f,
+            .enableNrdDenoiser                          = false,
+            .nrdMaxAccumulatedFrameNum                  = 0,
+            .nrdHitDistanceScale                        = 1.0f,
+            .nrdEnableValidation                        = false,
         };
     };
 

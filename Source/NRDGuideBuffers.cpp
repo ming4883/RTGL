@@ -25,6 +25,8 @@ VkFormat GuideFormat( NRDGuideBuffers::Binding b )
             return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
         case NRDGuideBuffers::BINDING_VIEWZ:
             return VK_FORMAT_R16_SFLOAT;
+        case NRDGuideBuffers::BINDING_MV:
+            return VK_FORMAT_R16G16B16A16_SFLOAT;
         default:
             return VK_FORMAT_R16G16B16A16_SFLOAT;
     }
@@ -38,6 +40,7 @@ const char* GuideName( NRDGuideBuffers::Binding b )
         case NRDGuideBuffers::BINDING_VIEWZ:           return "NRD IN_VIEWZ";
         case NRDGuideBuffers::BINDING_DIFF_RADIANCE:   return "NRD IN_DIFF_RADIANCE_HITDIST";
         case NRDGuideBuffers::BINDING_SPEC_RADIANCE:   return "NRD IN_SPEC_RADIANCE_HITDIST";
+        case NRDGuideBuffers::BINDING_MV:              return "NRD IN_MV";
         default:                                       return "NRD guide";
     }
 }
@@ -367,6 +370,7 @@ VkImageView NRDGuideBuffers::GetView( nrd::ResourceType type ) const
     {
         case nrd::ResourceType::IN_NORMAL_ROUGHNESS:      return images[ BINDING_NORMAL_ROUGHNESS ].view;
         case nrd::ResourceType::IN_VIEWZ:                 return images[ BINDING_VIEWZ ].view;
+        case nrd::ResourceType::IN_MV:                    return images[ BINDING_MV ].view;
         case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return images[ BINDING_DIFF_RADIANCE ].view;
         case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return images[ BINDING_SPEC_RADIANCE ].view;
         default:                                          return VK_NULL_HANDLE;

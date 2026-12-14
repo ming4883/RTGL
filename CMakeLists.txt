@@ -63,6 +63,7 @@ set(Sources
     "Source/Denoiser.cpp"
     "Source/NRDIntegration.cpp"
     "Source/NRDGuideBuffers.cpp"
+    "Source/NRDDenoiser.cpp"
     "Source/RasterizerPipelines.cpp"
     "Source/RenderCubemap.cpp"
     "Source/DepthCopying.cpp"

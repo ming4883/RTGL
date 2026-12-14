@@ -41,7 +41,8 @@ public:
         BINDING_VIEWZ            = 1,
         BINDING_DIFF_RADIANCE    = 2,
         BINDING_SPEC_RADIANCE    = 3,
-        BINDING_COUNT            = 4,
+        BINDING_MV               = 4,
+        BINDING_COUNT            = 5,
     };
 
     NRDGuideBuffers( VkDevice                           device,

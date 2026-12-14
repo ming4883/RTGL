@@ -43,6 +43,9 @@
 #include "Tonemapping.h"
 #include "CubemapManager.h"
 #include "Denoiser.h"
+#include "NRDIntegration.h"
+#include "NRDGuideBuffers.h"
+#include "NRDDenoiser.h"
 #include "UserFunction.h"
 #include "Bloom.h"
 #include "Sharpening.h"
@@ -195,6 +198,9 @@ private:
     std::shared_ptr< LightManager >              lightManager;
     std::shared_ptr< LightGrid >                 lightGrid;
     std::shared_ptr< Denoiser >                  denoiser;
+    std::shared_ptr< NRDIntegration >            nrdIntegration;
+    std::shared_ptr< NRDGuideBuffers >           nrdGuideBuffers;
+    std::shared_ptr< NRDDenoiser >               nrdDenoiser;
     std::shared_ptr< Tonemapping >               tonemapping;
     std::shared_ptr< ImageComposition >          imageComposition;
     std::shared_ptr< Bloom >                     bloom;

@@ -72,6 +72,33 @@ public:
     // resource type that the denoiser lineup consumes, before RecordDispatches.
     void SetUserView( nrd::ResourceType type, VkImageView view );
 
+    // Per-frame settings sourced from RTGL's GlobalUniform, filled by Stage 4.
+    struct FrameSettings
+    {
+        const float* viewToClip;       // 16 floats, column-major
+        const float* viewToClipPrev;
+        const float* worldToView;
+        const float* worldToViewPrev;
+        float        motionVectorScale[ 3 ];
+        float        cameraJitter[ 2 ];
+        float        cameraJitterPrev[ 2 ];
+        float        denoisingRange;
+        float        viewZScale;
+        float        timeDelta;
+        uint16_t     width;
+        uint16_t     height;
+        uint32_t     frameIndex;
+        bool         resetHistory;
+        bool         enableValidation;
+        uint32_t     maxAccumulatedFrameNum; // 0 = library default
+        float        hitDistanceScale;       // multiplier on ReblurHitDistanceParameters A/B/C
+    };
+
+    // Fill nrd::CommonSettings / nrd::ReblurSettings and push them into the instance.
+    // Call once per frame before RecordDispatches. Must be set before
+    // GetComputeDispatches so the constant buffer data reflects these settings.
+    bool UpdateSettings( const FrameSettings& s );
+
     // Record one frame of denoiser work for the requested denoiser identifiers into cmd.
     // Pool images are transitioned to GENERAL on first use; user images must already be
     // in GENERAL. Resets the frame slot's descriptor pool once per frameIndex.

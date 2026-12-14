@@ -1063,6 +1063,17 @@ typedef struct RgDrawFrameIlluminationParams
     // encoding / ReSTIR selection (0 = disabled). Caps boosted emissive hits
     // so they cannot dominate targetPdf and spread fireflies through reuse.
     float           indirectSampleRadianceClamp;
+    // Stage 4 NRD A/B gate. 0 = the existing A-SVGF denoiser (byte-identical
+    // default), 1 = vendored NRD REBLUR_DIFFUSE_SPECULAR. If the device lacks
+    // VK_KHR_compute_shader_derivatives, NRD stays off and the SVGF path runs.
+    RgBool32        enableNrdDenoiser;
+    // NRD tuning (defaults baked in nrd::ReblurSettings / CommonSettings):
+    // maxAccumulatedFrameNum (0 = library default), a multiplicative scale for
+    // ReblurHitDistanceParameters A/B/C (1 = unchanged), and the validation
+    // overlay flag (writes nrd::ResourceType::OUT_VALIDATION for the debug view).
+    uint32_t        nrdMaxAccumulatedFrameNum;
+    float           nrdHitDistanceScale;
+    RgBool32        nrdEnableValidation;
 } RgDrawFrameIlluminationParams;
 
 // Can be linked after RgDrawFrameInfo.

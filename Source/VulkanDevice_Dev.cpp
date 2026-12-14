@@ -460,6 +460,7 @@ void RTGL1::VulkanDevice::Dev_Draw() const
                 { "Gradients", DEBUG_SHOW_FLAG_GRADIENTS },
                 { "Light grid", DEBUG_SHOW_FLAG_LIGHT_GRID },
                 { "Bloom", DEBUG_SHOW_FLAG_BLOOM },
+                { "NRD validation", DEBUG_SHOW_FLAG_NRD_VALIDATION },
             };
             for( const auto [ name, f ] : fs )
             {

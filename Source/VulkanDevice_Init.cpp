@@ -491,10 +491,33 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         shaderManager );
 
     denoiser = std::make_shared< Denoiser >(
-        device, 
-        framebuffers, 
+        device,
+        framebuffers,
         *shaderManager,
         *uniform );
+
+    // Stage 4: NRD integration + guide-buffer prepasses. Created unconditionally
+    // (cheap: no Vk objects until Create/PrepareForSize are driven by the
+    // rt_denoiser gate in Render), so the A-SVGF default stays byte-identical.
+    nrdIntegration = std::make_shared< NRDIntegration >(
+        device,
+        memAllocator,
+        physDevice,
+        m_supportsComputeShaderDerivatives );
+    nrdGuideBuffers = std::make_shared< NRDGuideBuffers >(
+        device,
+        memAllocator,
+        framebuffers,
+        uniform,
+        *shaderManager );
+    nrdDenoiser = std::make_shared< NRDDenoiser >(
+        device,
+        memAllocator,
+        framebuffers,
+        uniform,
+        nrdIntegration,
+        nrdGuideBuffers,
+        *shaderManager );
 
     effectWipe = std::make_shared< EffectWipe >(
         device, 

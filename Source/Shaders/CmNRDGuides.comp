@@ -26,6 +26,7 @@ layout( local_size_x = 16, local_size_y = 16, local_size_z = 1 ) in;
 // Dedicated output set for the standalone NRD guide images (not part of Framebuffers).
 layout( set = DESC_SET_NRD_GUIDES, binding = 0, rgb10_a2 ) uniform writeonly image2D nrdInNormalRoughness;
 layout( set = DESC_SET_NRD_GUIDES, binding = 1, r16f ) uniform writeonly image2D nrdInViewZ;
+layout( set = DESC_SET_NRD_GUIDES, binding = 4, rgba16f ) uniform writeonly image2D nrdInMV;
 
 void main()
 {
@@ -36,13 +37,23 @@ void main()
         return;
     }
 
+    // RTGL's G-buffer channels (normal / metallic-roughness / depthWorld /
+    // viewDirection / motion / throughput / unfiltered radiance) are stored in a
+    // CHECKERBOARD-PACKED layout inside renderWidth x renderHeight images: for a
+    // full-res logical pixel P their data lives at getCheckerboardPix(P)
+    // (RaygenPrimary.inl:347-348, 424-435). Our output guide images are full-res
+    // logical (NRD checkerboardMode = OFF), so dispatch over logical pix and read
+    // the packed channels at cbPix. Albedo is the exception: it is written at the
+    // regular (full-res) coordinate, so it stays on pix.
+    const ivec2 cbPix = getCheckerboardPix( pix );
+
     // --- IN_NORMAL_ROUGHNESS ---
     // decodeNormal returns a view-space normal (packed oct, ShaderCommonGLSLFunc.h:438).
-    const vec3 Nview = decodeNormal( texelFetch( framebufNormal_Sampler, pix, 0 ).r );
+    const vec3 Nview = decodeNormal( texelFetch( framebufNormal_Sampler, cbPix, 0 ).r );
     // invView is the camera-to-world matrix; its upper 3x3 is a pure rotation, so
     // mat3( invView ) * Nview gives the world-space normal NRD expects.
     const vec3 Nworld = normalize( mat3( globalUniform.invView ) * Nview );
-    float      roughness = texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).g;
+    float      roughness = texelFetch( framebufMetallicRoughness_Sampler, cbPix, 0 ).g;
 
     // RTGL stores roughness already linear; NRD_FrontEnd_PackNormalAndRoughness
     // applies the SQRT_LINEAR encode (roughness = sqrt(linear)) internally.
@@ -56,12 +67,20 @@ void main()
     // the ray-parameter t, not the camera-space Z. Reconstruct viewZ = t * dot(rayDir, forward).
     // framebufViewDirection.xyz is the (normalized) camera ray direction; for a
     // perspective camera, forward = invView's -Z axis (view direction).
-    const float t      = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
-    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, pix, 0 ).xyz;
+    const float t      = texelFetch( framebufDepthWorld_Sampler, cbPix, 0 ).r;
+    const vec3  rayDir = texelFetch( framebufViewDirection_Sampler, cbPix, 0 ).xyz;
     const vec3  forward = -normalize( mat3( globalUniform.invView ) * vec3( 0.0, 0.0, 1.0 ) );
     // NRD wants positive viewZ (distance along the view axis), denoisingRange-capable.
     float       viewZ  = max( t * abs( dot( rayDir, forward ) ), NRD_EPS );
     // R16F storage max ~65504; viewZScale (CommonSettings) can lift it back for NRD.
     viewZ = min( viewZ, NRD_FP16_MAX );
     imageStore( nrdInViewZ, pix, vec4( viewZ, 0.0, 0.0, 0.0 ) );
+
+    // --- IN_MV ---
+    // framebufMotion.xy = motionCurToPrev = screenSpacePrev - screenSpaceCur
+    // (RaygenPrimary.inl:308-311), i.e. previous - current in [0;1] UV space --
+    // exactly NRD's 2D motion convention (mv applied as pixelUv + mv.xy).
+    // .z is the optional 2.5D viewZ delta; leave 0 (2D motion).
+    const vec2 mv = texelFetch( framebufMotion_Sampler, cbPix, 0 ).rg;
+    imageStore( nrdInMV, pix, vec4( mv, 0.0, 0.0 ) );
 }
