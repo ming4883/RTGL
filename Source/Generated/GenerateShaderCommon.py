@@ -712,7 +712,13 @@ GLOBAL_UNIFORM_STRUCT = [
     # luminance targetPdf cannot be dominated by a boosted emissive hit.
     # 0 = disabled (exact legacy behaviour).
     (TYPE_FLOAT32,      1,      "indirSampleRadianceClamp",      1),
-    (TYPE_UINT32,       1,      "indirTwoLobePad1",              1),
+    # ---- NRD (Stage 4): REBLUR hit-distance params {A,B,C} for the front-end
+    # pack helper in CmNRDRadiance.comp. Must equal nrd::ReblurSettings
+    # hitDistanceParameters (with the rt_nrdHitDistScale cvar applied) that the
+    # host sets on the NRD instance, so the front-end normalization and the
+    # back-end denormalization use the same f. 4 x 4 bytes = one aligned group
+    # (float[4] / vec4 to avoid std140 vec3 alignment traps; .w unused).
+    (TYPE_FLOAT32,      4,      "nrdHitDistABC",                 1),
 ]
 
 GEOM_INSTANCE_STRUCT = [

@@ -36,10 +36,17 @@ layout( local_size_x = 16, local_size_y = 16, local_size_z = 1 ) in;
 layout( set = DESC_SET_NRD_GUIDES, binding = 2, rgba16f ) uniform writeonly image2D nrdInDiffRadianceHitDist;
 layout( set = DESC_SET_NRD_GUIDES, binding = 3, rgba16f ) uniform writeonly image2D nrdInSpecRadianceHitDist;
 
-// REBLUR hit-distance normalization parameters {A, B, C} with
-// f = (A + viewZ*B) * lerp(C, 1, specMagicCurve), tuned for Doom world units.
-// Scaled by a host-side unit conversion through the same viewZ used for IN_VIEWZ.
-const vec3 HIT_DIST_PARAMS = vec3( 3.0, 0.1, 10.0 );
+// REBLUR hit-distance normalization parameters {A, B, C}, f =
+// (A + viewZ*B) * lerp(C, 1, specMagicCurve). MUST equal nrd::ReblurSettings
+// hitDistanceParameters (after the host cvar scale) fed to the NRD instance:
+// the back-end denormalizes result.a with the same f. globalUniform.nrdHitDistABC
+// is set by the host in FillGlobalUniform so this stays in sync.
+vec3 NRD_GetHitDistParams()
+{
+    return vec3( globalUniform.nrdHitDistABC[ 0 ],
+                 globalUniform.nrdHitDistABC[ 1 ],
+                 globalUniform.nrdHitDistABC[ 2 ] );
+}
 
 void main()
 {
@@ -63,17 +70,21 @@ void main()
     const float metallic  = mr.x;
     const float roughness = clamp( mr.y, 0.0, 1.0 );
 
-    // Demodulated irradiance (E5B9G9R9 shared-exponent decode).
+    // Demodulated irradiance (E5B9G9R9 shared-exponent decode): the raygen
+    // passes divide out albedo / specularColor before writing these channels
+    // (RtRaygenDirect.rgen:76, RtRaygenIndirect.inl:721), so the signal is
+    // ALBEDO-FREE. Keep it that way for NRD: REBLUR spatial/temporal filters
+    // and reprojection would otherwise smear high-frequency albedo detail
+    // (posters, panel text, vents) and never converge on a stable history.
+    // Re-apply ro_d / ro_s in CmNRDComposite.comp, exactly like the SVGF
+    // composite does (CmSVGFAtrous.comp:307-313).
     const vec3 direct   = texelFetchUnfilteredDirect( cbPix );
     const vec3 specular = texelFetchUnfilteredSpecular( cbPix );
     const vec3 indirect = texelFetchUnfilteredIndir( cbPix );
 
-    const vec3 ro_s = getSpecularColor( albedo, metallic );
-    const vec3 ro_d = albedo * ( 1.0 - metallic );
-
-    // Recombine into radiance (undo the demodulation NRD must not see).
-    const vec3 diffRadiance = ( direct + indirect ) * ro_d;
-    const vec3 specRadiance = specular * ro_s;
+    // Two disjoint demodulated diffuse / indirect-specular channels.
+    const vec3 diffSignal = direct + indirect;
+    const vec3 specSignal = specular;
 
     // viewZ reconstructed identically to CmNRDGuides.comp (depth is ray length).
     const float t       = texelFetch( framebufDepthWorld_Sampler, cbPix, 0 ).r;
@@ -86,10 +97,10 @@ void main()
     const vec4  rayInfo = texelFetch( framebufViewDirection_Sampler, cbPix, 0 );
     const float hitT    = rayInfo.w;
     const float normHitDist = REBLUR_FrontEnd_GetNormHitDist( hitT, viewZ,
-                                                              HIT_DIST_PARAMS, roughness );
+                                                              NRD_GetHitDistParams(), roughness );
 
     imageStore( nrdInDiffRadianceHitDist, pix,
-                REBLUR_FrontEnd_PackRadianceAndNormHitDist( diffRadiance, normHitDist ) );
+                REBLUR_FrontEnd_PackRadianceAndNormHitDist( diffSignal, normHitDist ) );
     imageStore( nrdInSpecRadianceHitDist, pix,
-                REBLUR_FrontEnd_PackRadianceAndNormHitDist( specRadiance, normHitDist ) );
+                REBLUR_FrontEnd_PackRadianceAndNormHitDist( specSignal, normHitDist ) );
 }

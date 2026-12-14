@@ -434,7 +434,17 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
         gu->indirTwoLobeEnable   = params.enableTwoLobeIndirect != 0 ? 1u : 0u;
         gu->indirSpecLobeMinProb = std::clamp( params.minSpecularLobeProbability, 0.0f, 0.9f );
         gu->indirSampleRadianceClamp = std::max( 0.0f, params.indirectSampleRadianceClamp );
-        gu->indirTwoLobePad1     = 0;
+
+        // REBLUR hit-distance params {A,B,C} = library defaults (3, 0.1, 20)
+        // scaled by rt_nrdHitDistScale. Must match nrd::ReblurSettings the host
+        // sets in NRDIntegration::UpdateSettings, so the front-end pack
+        // (CmNRDRadiance.comp) and REBLUR's back-end denormalization use the
+        // same normalization factor.
+        const float k = std::clamp( params.nrdHitDistanceScale, 0.01f, 100.0f );
+        gu->nrdHitDistABC[ 0 ] = 3.0f * k;
+        gu->nrdHitDistABC[ 1 ] = 0.1f * k;
+        gu->nrdHitDistABC[ 2 ] = 20.0f * k;
+        gu->nrdHitDistABC[ 3 ] = 0.0f;
     }
 
     {

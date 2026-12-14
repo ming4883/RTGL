@@ -343,7 +343,7 @@ struct ShGlobalUniform
     uint indirTwoLobeEnable;
     float indirSpecLobeMinProb;
     float indirSampleRadianceClamp;
-    uint indirTwoLobePad1;
+    vec4 nrdHitDistABC;
 };
 
 struct ShGeometryInstance
