@@ -61,6 +61,7 @@ set(Sources
     "Source/GeomInfoManager.cpp"
     "Source/VertexPreprocessing.cpp"
     "Source/Denoiser.cpp"
+    "Source/NRDIntegration.cpp"
     "Source/RasterizerPipelines.cpp"
     "Source/RenderCubemap.cpp"
     "Source/DepthCopying.cpp"
