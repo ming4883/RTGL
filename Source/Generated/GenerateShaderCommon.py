@@ -590,7 +590,6 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_UINT32,       1,      "lightCount",                   1),
     (TYPE_UINT32,       1,      "lightCountPrev",               1),
 
-    (TYPE_FLOAT32,      1,      "emissionMapBoost",             1),
     (TYPE_FLOAT32,      1,      "emissionMaxScreenColor",       1),
     (TYPE_FLOAT32,      1,      "normalMapStrength",            1),
     (TYPE_FLOAT32,      1,      "skyColorSaturation",           1),
@@ -755,6 +754,7 @@ GEOM_INSTANCE_STRUCT = [
     (TYPE_UINT32,       1,      "roughnessDefault_metallicDefault", 1),
 
     (TYPE_FLOAT32,      1,      "emissiveMult",         1),
+    (TYPE_FLOAT32,      1,      "emissiveRadiance",     1),
     (TYPE_UINT32,       1,      "firstVertex_Layer1",   1),
     (TYPE_UINT32,       1,      "firstVertex_Layer2",   1),
     (TYPE_UINT32,       1,      "firstVertex_Layer3",   1),

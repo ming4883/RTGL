@@ -77,6 +77,7 @@ namespace detail
     template<> constexpr auto TypeToStructureType< RgMeshPrimitivePortalEXT             > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_PORTAL_EXT            ;
     template<> constexpr auto TypeToStructureType< RgMeshPrimitiveTextureLayersEXT      > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_TEXTURE_LAYERS_EXT    ;
     template<> constexpr auto TypeToStructureType< RgMeshPrimitivePBREXT                > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_PBR_EXT               ;
+    template<> constexpr auto TypeToStructureType< RgMeshPrimitiveEmissiveRadianceEXT    > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_EMISSIVE_RADIANCE_EXT ;
     template<> constexpr auto TypeToStructureType< RgMeshPrimitiveAttachedLightEXT      > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_ATTACHED_LIGHT_EXT    ;
     template<> constexpr auto TypeToStructureType< RgMeshPrimitiveSwapchainedEXT        > = RG_STRUCTURE_TYPE_MESH_PRIMITIVE_SWAPCHAINED_EXT       ;
     template<> constexpr auto TypeToStructureType< RgLensFlareInfo                      > = RG_STRUCTURE_TYPE_LENS_FLARE_INFO                      ;
@@ -124,6 +125,7 @@ namespace detail
     static_assert( CheckMembers< RgMeshPrimitivePortalEXT >() );
     static_assert( CheckMembers< RgMeshPrimitiveTextureLayersEXT >() );
     static_assert( CheckMembers< RgMeshPrimitivePBREXT >() );
+    static_assert( CheckMembers< RgMeshPrimitiveEmissiveRadianceEXT >() );
     static_assert( CheckMembers< RgMeshPrimitiveAttachedLightEXT >() );
     static_assert( CheckMembers< RgMeshPrimitiveSwapchainedEXT >() );
     static_assert( CheckMembers< RgLensFlareInfo >() );
@@ -156,6 +158,7 @@ namespace detail
     template<> struct LinkRootHelper< RgMeshPrimitivePortalEXT           >{ using Root = RgMeshPrimitiveInfo; };
     template<> struct LinkRootHelper< RgMeshPrimitiveTextureLayersEXT    >{ using Root = RgMeshPrimitiveInfo; };
     template<> struct LinkRootHelper< RgMeshPrimitivePBREXT              >{ using Root = RgMeshPrimitiveInfo; };
+    template<> struct LinkRootHelper< RgMeshPrimitiveEmissiveRadianceEXT >{ using Root = RgMeshPrimitiveInfo; };
     template<> struct LinkRootHelper< RgMeshPrimitiveAttachedLightEXT    >{ using Root = RgMeshPrimitiveInfo; };
     template<> struct LinkRootHelper< RgMeshPrimitiveSwapchainedEXT      >{ using Root = RgMeshPrimitiveInfo; };
     template<> struct LinkRootHelper< RgOriginalTextureDetailsEXT        >{ using Root = RgOriginalTextureInfo; };
@@ -436,7 +439,7 @@ namespace detail
             .pNext                  = nullptr,
             .dynamicSamplerFilter   = RG_SAMPLER_FILTER_LINEAR,
             .normalMapStrength      = 1.0f,
-            .emissionMapBoost       = 100.0f,
+
             .emissionMaxScreenColor = 1.5f,
             .minRoughness           = 0.0f,
             .heightMapDepth         = 0.02f,

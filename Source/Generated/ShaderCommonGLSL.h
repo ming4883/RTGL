@@ -264,7 +264,6 @@ struct ShGlobalUniform
     uint indirSecondBounce;
     uint lightCount;
     uint lightCountPrev;
-    float emissionMapBoost;
     float emissionMaxScreenColor;
     float normalMapStrength;
     float skyColorSaturation;
@@ -376,9 +375,13 @@ struct ShGeometryInstance
     uint texture_base_D;
     uint roughnessDefault_metallicDefault;
     float emissiveMult;
+    float emissiveRadiance;
     uint firstVertex_Layer1;
     uint firstVertex_Layer2;
     uint firstVertex_Layer3;
+    uint __pad0;
+    uint __pad1;
+    uint __pad2;
 };
 
 struct ShTonemapping

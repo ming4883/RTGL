@@ -49,6 +49,7 @@ struct ShTriangle
     uint    heightTexture;                      // layerTexCoord[ 0 ]
     
     float   emissiveMult;
+    float   emissiveRadiance;
     uint    emissiveTexture;                    // layerTexCoord[ 0 ]
     
     uint    portalIndex;

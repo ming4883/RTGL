@@ -387,7 +387,6 @@ void RTGL1::VulkanDevice::Dev_Draw() const
         {
             ImGui::SliderFloat( "Normal map Scale", &modifiers.normalMapStrength, 0.f, 1.f );
             ImGui::SliderFloat( "Height map Depth", &modifiers.heightMapDepth, 0.f, 0.05f );
-            ImGui::SliderFloat( "Emission map GI Boost", &modifiers.emissionMapBoost, 0.f, 100.f );
             ImGui::SliderFloat( "Emission map Screen Scale", &modifiers.emissionMaxScreenColor, 0.f, 100.f );
             ImGui::TreePop();
         }
@@ -1377,7 +1376,6 @@ void RTGL1::VulkanDevice::Dev_Override( RgDrawFrameIlluminationParams& illuminat
         {
             dst_tex.normalMapStrength      = modifiers.normalMapStrength;
             dst_tex.heightMapDepth         = modifiers.heightMapDepth;
-            dst_tex.emissionMapBoost       = modifiers.emissionMapBoost;
             dst_tex.emissionMaxScreenColor = modifiers.emissionMaxScreenColor;
         }
     }
@@ -1409,7 +1407,6 @@ void RTGL1::VulkanDevice::Dev_Override( RgDrawFrameIlluminationParams& illuminat
         {
             modifiers.normalMapStrength      = src_tex.normalMapStrength;
             modifiers.heightMapDepth         = src_tex.heightMapDepth;
-            modifiers.emissionMapBoost       = src_tex.emissionMapBoost;
             modifiers.emissionMaxScreenColor = src_tex.emissionMaxScreenColor;
         }
     }

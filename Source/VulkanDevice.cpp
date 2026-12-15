@@ -400,7 +400,6 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
         const auto& params = pnext::get< RgDrawFrameTexturesParams >( drawInfo );
 
         gu->normalMapStrength      = params.normalMapStrength;
-        gu->emissionMapBoost       = std::max( params.emissionMapBoost, 0.0f );
         gu->emissionMaxScreenColor = std::max( params.emissionMaxScreenColor, 0.0f );
         gu->minRoughness           = std::clamp( params.minRoughness, 0.0f, 1.0f );
         gu->parallaxMaxDepth       = std::max( params.heightMapDepth, 0.0f );
@@ -1895,6 +1894,7 @@ void RTGL1::VulkanDevice::UploadMeshPrimitive( const RgMeshInfo*          pMesh,
 
         auto modified_attachedLight = std::optional< RgMeshPrimitiveAttachedLightEXT >{};
         auto modified_pbr           = std::optional< RgMeshPrimitivePBREXT >{};
+        auto modified_radiance      = std::optional< RgMeshPrimitiveEmissiveRadianceEXT >{};
 
         if( auto original = pnext::find< RgMeshPrimitiveAttachedLightEXT >( &prim ) )
         {
@@ -1904,6 +1904,11 @@ void RTGL1::VulkanDevice::UploadMeshPrimitive( const RgMeshInfo*          pMesh,
         if( auto original = pnext::find< RgMeshPrimitivePBREXT >( &prim ) )
         {
             modified_pbr = *original;
+        }
+
+        if( auto original = pnext::find< RgMeshPrimitiveEmissiveRadianceEXT >( &prim ) )
+        {
+            modified_radiance = *original;
         }
 
         if( mesh.flags & RG_MESH_FORCE_MIRROR )
@@ -1936,6 +1941,12 @@ void RTGL1::VulkanDevice::UploadMeshPrimitive( const RgMeshInfo*          pMesh,
             // insert
             modified_pbr.value().pNext = modified.pNext;
             modified.pNext             = &modified_pbr.value();
+        }
+
+        if( modified_radiance )
+        {
+            modified_radiance.value().pNext = modified.pNext;
+            modified.pNext                  = &modified_radiance.value();
         }
 
         uploadPrimitive_Core( mesh, modified );

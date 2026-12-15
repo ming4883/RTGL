@@ -881,7 +881,8 @@ bool RTGL1::ASManager::AddMeshPrimitive( uint32_t                   frameIndex,
 
     // make geom info
     {
-        const auto pbrInfo       = pnext::find< RgMeshPrimitivePBREXT >( &primitive );
+            const auto pbrInfo       = pnext::find< RgMeshPrimitivePBREXT >( &primitive );
+            const auto radianceInfo  = pnext::find< RgMeshPrimitiveEmissiveRadianceEXT >( &primitive );
         const auto layerTextures = textureManager.GetTexturesForLayers( primitive );
         const auto layerColors   = textureManager.GetColorForLayers( primitive );
 
@@ -927,6 +928,7 @@ bool RTGL1::ASManager::AddMeshPrimitive( uint32_t                   frameIndex,
                 ( floatToUint8( pbrInfo ? pbrInfo->metallicDefault : 0.0f ) << 8 ),
 
             .emissiveMult = Utils::Saturate( primitive.emissive ),
+            .emissiveRadiance = radianceInfo ? std::max( 0.0f, radianceInfo->radiance ) : 1.0f,
 
             // values ignored if doesn't exist
             .firstVertex_Layer1 = builtInstance->geometry.firstVertex_Layer1,

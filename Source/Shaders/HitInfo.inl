@@ -561,6 +561,11 @@ ShHitInfo getHitInfoBounce(
         emission = h.albedo * tr.emissiveMult;
     }
 
+    // Single intrinsic radiance Le for ALL emission consumers (primary ray,
+    // reflection/refraction, indirect bounces). No per-bounce boost: the same
+    // value feeds the camera and the GI estimator, keeping them consistent.
+    emission *= tr.emissiveRadiance;
+
 
 
     // MISC

@@ -80,7 +80,6 @@ struct Devmode
 
         float normalMapStrength;
         float heightMapDepth;
-        float emissionMapBoost;
         float emissionMaxScreenColor;
 
         float lightmapScreenCoverage;

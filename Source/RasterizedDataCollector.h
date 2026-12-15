@@ -102,6 +102,7 @@ public:
         float                       metallicFactor  = 0.0f;
 
         float                       emissive = 0.0f;
+        float                       emissiveRadiance = 1.0f;
 
         // Raster-specific
         std::optional< Float16D >   viewProj        = std::nullopt;

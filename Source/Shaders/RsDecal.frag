@@ -42,6 +42,7 @@ layout( push_constant ) uniform DecalFrag_BT
     layout( offset = 72 ) uint  emissiveTextureIndex;
     layout( offset = 76 ) float emissiveMult;
     layout( offset = 80 ) uint  normalTextureIndex;
+    layout( offset = 88 ) float emissiveRadiance;
 }
 decal;
 
@@ -99,7 +100,7 @@ void main()
         {
             ldrEmis = out_albedo.rgb;
         }
-        ldrEmis *= decal.emissiveMult * baseColor().a;
+        ldrEmis *= decal.emissiveMult * decal.emissiveRadiance * baseColor().a;
 
         out_screenEmission = ldrEmis;
     }

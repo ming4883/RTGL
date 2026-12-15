@@ -186,8 +186,7 @@ vec3 processSecondDiffuseBounce(const uint seed, const Surface surf, const vec3 
                                         bounceDir,
                                         SECOND_BOUNCE_MIP_BIAS,
                                         emis);
-    emis *= globalUniform.emissionMapBoost;
-
+    // Le already baked into emis by HitInfo.inl; no GI-only multiplier.
     if (hitSurf.isSky)
     {
         return getSky(bounceDir) * oneOverPdf;
@@ -268,8 +267,8 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
                                         bounceDir, 
                                         FIRST_BOUNCE_MIP_BIAS,
                                         emis);
-    emis *= globalUniform.emissionMapBoost;
-
+    // Intrinsic emissive radiance Le is already baked into `emis` by
+    // HitInfo.inl (tr.emissiveRadiance); no separate GI boost here.
     if (hitSurf.isSky)
     {
         SampleIndirect s = createSampleIndirect( //
@@ -683,8 +682,8 @@ void main()
 
     const vec3 surfToHitPoint = unpackSampleIndirectPosition( combined.selected ) - surf.position;
     // Q2RTX-style firefly suppression at the shading point. This is the main
-    // defence against emissive-driven fireflies: with emissionMapBoost applied,
-    // indirect samples that hit a glowing wall can carry enormous radiance, and a
+    // defence against emissive-driven fireflies: a high intrinsic emissive
+    // radiance (tr.emissiveRadiance) makes indirect samples that hit a glowing
     // whole neighbourhood can be contaminated at once -- in that case the spatial
     // anti-firefly filter (which clamps to neighbour min/max) has nothing clean to
     // clamp against, so the outlier must be removed here instead.

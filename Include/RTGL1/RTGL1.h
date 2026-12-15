@@ -196,6 +196,9 @@ typedef enum RgStructureType
     RG_STRUCTURE_TYPE_ORIGINAL_TEXTURE_EMISSIVE_MAP_EXT    = 38,
     // dhewm3 custom post-processing / transparent rasterization pass hook.
     RG_STRUCTURE_TYPE_DRAW_FRAME_CUSTOM_PASS_PARAMS        = 39,
+    // dhewm3 port (2026-12-15): per-primitive unbounded intrinsic emissive
+    // radiance (Le), linked after RgMeshPrimitiveInfo via pNext.
+    RG_STRUCTURE_TYPE_MESH_PRIMITIVE_EMISSIVE_RADIANCE_EXT = 40,
 } RgStructureType;
 
 typedef enum RgTextureSwizzling
@@ -481,6 +484,22 @@ typedef struct RgMeshPrimitivePBREXT
     // Default: 1.0
     float                   roughnessDefault;
 } RgMeshPrimitivePBREXT;
+
+// Can be linked after RgMeshPrimitiveInfo.
+// Intrinsic emissive radiance (Le) of the surface, in the same units as the
+// renderer's lighting. Unlike RgMeshPrimitiveInfo::emissive (clamped to
+// [0,1] and used as the "is emissive" / pipeline-state selector), this value
+// is UNBOUNDED and feeds every consumer of emission: primary-ray / bounce-ray
+// hit emission (HitInfo.inl), WORLD-raster screen emission, lens flares and
+// volumetric-fog surfels. A single value keeps camera-visible emission and
+// indirect-bounce emission physically consistent (no per-bounce boost).
+// Default: 1.0 when the primitive is emissive and the EXT is omitted.
+typedef struct RgMeshPrimitiveEmissiveRadianceEXT
+{
+    RgStructureType         sType;
+    void*                   pNext;
+    float                   radiance;
+} RgMeshPrimitiveEmissiveRadianceEXT;
 
 // Can be linked after RgMeshPrimitiveInfo.
 typedef struct RgMeshPrimitiveAttachedLightEXT
@@ -989,8 +1008,6 @@ typedef struct RgDrawFrameTexturesParams
     // Should be changed infrequently, as it reloads all texture descriptors.
     RgSamplerFilter dynamicSamplerFilter;
     float           normalMapStrength;
-    // Multiplier for emission map values for indirect lighting.
-    float           emissionMapBoost;
     // Upper bound for emissive materials in primary albedo channel (i.e. on screen).
     float           emissionMaxScreenColor;
     // Default: 0.0

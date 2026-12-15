@@ -41,6 +41,7 @@ layout( push_constant ) uniform RasterizerFrag_BT
     layout( offset = 68 ) uint  textureIndex;
     layout( offset = 72 ) uint  emissiveTextureIndex;
     layout( offset = 76 ) float emissiveMult;
+    layout( offset = 88 ) float emissiveRadiance;
 }
 rasterizerFragInfo;
 
@@ -98,7 +99,7 @@ void main()
         {
             ldrEmis = ldrColor.rgb;
         }
-        ldrEmis *= rasterizerFragInfo.emissiveMult;
+        ldrEmis *= rasterizerFragInfo.emissiveMult * rasterizerFragInfo.emissiveRadiance;
 
 #if RS_WORLD_INL_CLASSIC
         outColor.rgb += ldrEmis * ldrColor.a * globalUniform.emissionMaxScreenColor;

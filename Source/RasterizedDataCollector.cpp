@@ -304,6 +304,13 @@ void RTGL1::RasterizedDataCollector::AddPrimitive( uint32_t                   fr
         .metallicFactor  = Utils::Saturate( pbrInfo ? pbrInfo->metallicDefault : 0.0f ),
 
         .emissive = Utils::Saturate( info.emissive ),
+        .emissiveRadiance = [ & ] {
+            if( auto r = pnext::find< RgMeshPrimitiveEmissiveRadianceEXT >( &info ) )
+            {
+                return std::max( 0.0f, r->radiance );
+            }
+            return 1.0f;
+        }(),
 
         .viewProj = IfNotNull( pViewProjection, Float16D( pViewProjection ) ),
         .viewport = IfNotNull( pViewport, ToVk( *pViewport ) ),

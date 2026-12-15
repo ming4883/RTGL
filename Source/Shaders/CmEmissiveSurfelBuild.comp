@@ -78,7 +78,7 @@ void main()
     const bool isDynamic = ( inst.flags & GEOM_INST_FLAG_IS_DYNAMIC ) != 0;
 
     vec3 emissiveColor = unpackUintColor( inst.colorFactor_base ).rgb;
-    vec3 radiance = emissiveColor * inst.emissiveMult *
+    vec3 radiance = emissiveColor * inst.emissiveMult * inst.emissiveRadiance *
                     max( globalUniform.emissionMaxScreenColor, 1.0 );
     radiance = clampOutputRadiance( radiance, globalUniform.clampDirect );
 

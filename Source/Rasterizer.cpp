@@ -39,6 +39,7 @@ struct RasterizedPushConst
     float    emissiveMult;
     uint32_t normalTextureIndex;
     uint32_t manualSrgb;
+    float    emissiveRadiance;
 
     explicit RasterizedPushConst( const RTGL1::RasterizedDataCollector::DrawInfo& info,
                                   const float*                                    defaultViewProj,
@@ -50,6 +51,7 @@ struct RasterizedPushConst
         , emissiveMult( info.emissive )
         , normalTextureIndex( info.texture_base_N )
         , manualSrgb( _manualSrgb )
+        , emissiveRadiance( info.emissiveRadiance )
     {
         float model[ 16 ] = RG_MATRIX_TRANSPOSED( info.transform );
         RTGL1::Matrix::Multiply(
@@ -63,7 +65,9 @@ static_assert( offsetof( RasterizedPushConst, textureIndex ) == 68 );
 static_assert( offsetof( RasterizedPushConst, emissiveTextureIndex ) == 72 );
 static_assert( offsetof( RasterizedPushConst, emissiveMult ) == 76 );
 static_assert( offsetof( RasterizedPushConst, normalTextureIndex ) == 80 );
-static_assert( sizeof( RasterizedPushConst ) == 88 );
+static_assert( offsetof( RasterizedPushConst, manualSrgb ) == 84 );
+static_assert( offsetof( RasterizedPushConst, emissiveRadiance ) == 88 );
+static_assert( sizeof( RasterizedPushConst ) == 92 );
 
 VkPipelineLayout CreatePipelineLayout( VkDevice                           device,
                                        std::span< VkDescriptorSetLayout > descs,
