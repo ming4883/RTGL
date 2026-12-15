@@ -87,6 +87,15 @@ vec3 processDebug(const ivec2 pix, const vec3 fallback)
     {
         return texelFetchUnfilteredIndir(getCheckerboardPix(pix));
     }
+    // Raw source screen emission, BEFORE the emissionMaxScreenColor multiply
+    // in main(). This is exactly the emissive radiance written by the primary
+    // raygen / world-rasterizer into framebufScreenEmission (checkerboard
+    // resolved). Use it to find surfaces that are unexpectedly emissive and
+    // seed fireflies in the indirect / specular channels.
+    else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_SCREEN_EMISSION) != 0)
+    {
+        return texelFetch(framebufScreenEmission_Sampler, pix, 0).rgb;
+    }
 #if LIGHT_GRID_ENABLED
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_LIGHT_GRID) != 0)
     {

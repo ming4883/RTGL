@@ -417,6 +417,7 @@ CONST = {
     "DEBUG_SHOW_FLAG_NORMALS"               : BIT( 10 ),
     "DEBUG_SHOW_FLAG_BLOOM"                 : BIT( 11 ),
     "DEBUG_SHOW_FLAG_NRD_VALIDATION"        : BIT( 12 ),
+    "DEBUG_SHOW_FLAG_SCREEN_EMISSION"       : BIT( 13 ),
     
     "MAX_RAY_LENGTH"                        : "10000.0",
 
