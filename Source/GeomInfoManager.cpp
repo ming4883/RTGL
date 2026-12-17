@@ -196,6 +196,11 @@ uint32_t RTGL1::GeomInfoManager::GetPrimitiveFlags( const RgMeshInfo*          m
         f |= GEOM_INST_FLAG_THIN_MEDIA;
     }
 
+    if( info.flags & RG_MESH_PRIMITIVE_NO_PRIMARY_EMISSION )
+    {
+        f |= GEOM_INST_FLAG_NO_PRIMARY_EMISSION;
+    }
+
     if( isDynamicVertexData )
     {
         f |= GEOM_INST_FLAG_IS_DYNAMIC;

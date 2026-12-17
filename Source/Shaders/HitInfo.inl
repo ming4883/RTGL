@@ -566,6 +566,20 @@ ShHitInfo getHitInfoBounce(
     // value feeds the camera and the GI estimator, keeping them consistent.
     emission *= tr.emissiveRadiance;
 
+    // dhewm3 port (2026-12-17): GEOM_INST_FLAG_NO_PRIMARY_EMISSION suppresses
+    // ONLY the primary-ray screen emission. In-world GUI panels are represented
+    // by a flat-colour BLAS proxy whose emission must reach reflection/refraction
+    // rays and indirect bounces, but the crisp WORLD-raster GUI overlay is drawn
+    // later into framebufFinal over the same screen area, so adding the proxy's
+    // flat colour to framebufScreenEmission here would brighten the on-screen
+    // panel. Zero it on the PRIM path only; RFL / INDIR keep the real value.
+#if defined( HITINFO_INL_PRIM )
+    if( ( tr.geometryInstanceFlags & GEOM_INST_FLAG_NO_PRIMARY_EMISSION ) != 0 )
+    {
+        emission = vec3( 0.0 );
+    }
+#endif
+
 
 
     // MISC

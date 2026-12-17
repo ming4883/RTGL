@@ -404,6 +404,15 @@ typedef enum RgMeshPrimitiveFlagBits
     // (unlike an alpha-blended quad that replaces them). No fake emission and
     // no baked coverage alpha are involved.
     RG_MESH_PRIMITIVE_MULTIPLY_BLEND        = 1 << 19,
+    // RTGL1 stores an intrinsic emissive radiance for this primitive that is
+    // visible to indirect bounces and reflection/refraction rays, but the
+    // PRIMARY ray's screen emission is suppressed. Used by the dhewm3 port for
+    // in-world GUI panels: a flat-color BLAS proxy quad supplies the reflected
+    // / indirect / volumetric emission colour, while the crisp WORLD-raster
+    // GUI overlay (drawn later into framebufFinal) covers the same screen area,
+    // so the flat colour must not be added to framebufScreenEmission on the
+    // primary path (which would brighten the on-screen panel).
+    RG_MESH_PRIMITIVE_NO_PRIMARY_EMISSION   = 1 << 20,
 } RgMeshPrimitiveFlagBits;
 typedef uint32_t RgMeshPrimitiveFlags;
 

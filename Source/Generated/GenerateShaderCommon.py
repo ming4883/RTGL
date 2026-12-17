@@ -339,7 +339,7 @@ CONST = {
     "GEOM_INST_FLAG_EXACT_NORMALS"          : BIT( 19 ),
     "GEOM_INST_FLAG_IGNORE_REFRACT_AFTER"   : BIT( 20 ),
     "GEOM_INST_FLAG_RESERVED_5"             : BIT( 21 ),
-    "GEOM_INST_FLAG_RESERVED_6"             : BIT( 22 ),
+    "GEOM_INST_FLAG_NO_PRIMARY_EMISSION"    : BIT( 22 ),
     "GEOM_INST_FLAG_THIN_MEDIA"             : BIT( 23 ),
     "GEOM_INST_FLAG_REFRACT"                : BIT( 24 ),
     "GEOM_INST_FLAG_REFLECT"                : BIT( 25 ),
