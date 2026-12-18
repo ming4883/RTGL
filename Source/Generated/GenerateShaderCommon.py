@@ -291,7 +291,7 @@ CONST = {
     "INSTANCE_MASK_WORLD_0"                 : BIT( 0 ),
     "INSTANCE_MASK_WORLD_1"                 : BIT( 1 ),
     "INSTANCE_MASK_WORLD_2"                 : BIT( 2 ),
-    "INSTANCE_MASK_RESERVED_0"              : BIT( 3 ),
+    "INSTANCE_MASK_NO_PRIMARY_VISIBILITY"   : BIT( 3 ),
     "INSTANCE_MASK_RESERVED_1"              : BIT( 4 ),
     "INSTANCE_MASK_REFRACT"                 : BIT( 5 ),
     "INSTANCE_MASK_FIRST_PERSON"            : BIT( 6 ),

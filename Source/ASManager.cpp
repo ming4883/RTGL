@@ -1079,7 +1079,15 @@ auto RTGL1::ASManager::MakeVkTLAS( const BuiltAS&                 builtAS,
         // also check rayCullMaskWorld, if world part is not included in the cull mask,
         // then don't add it to BLAS at all, it helps culling PT_REFLECT if it was a world part
 
-        if( filter & FT::PV_WORLD_0 )
+        if( filter & FT::PV_NO_PRIMARY_VISIBILITY )
+        {
+            // Dedicated bit, excluded from getPrimaryVisibilityCullMask() and
+            // getShadowCullMask(), OR'd into the reflection/refraction and
+            // indirect masks in RaygenCommon.h. Primary rays never write this
+            // proxy's depth, so a coplanar WORLD-raster overlay stays visible.
+            instance.mask = INSTANCE_MASK_NO_PRIMARY_VISIBILITY;
+        }
+        else if( filter & FT::PV_WORLD_0 )
         {
             instance.mask = INSTANCE_MASK_WORLD_0;
 

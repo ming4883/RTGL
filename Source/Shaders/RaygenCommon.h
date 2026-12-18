@@ -102,12 +102,17 @@ layout(location = PAYLOAD_INDEX_SHADOW) rayPayloadEXT ShPayloadShadow g_payloadS
 
 uint getPrimaryVisibilityCullMask()
 {
+    // NOTE: INSTANCE_MASK_NO_PRIMARY_VISIBILITY is deliberately NOT included.
+    // rayCullMaskWorld is WORLD_0|WORLD_1|WORLD_2 only (VulkanDevice.cpp), so
+    // BLAS emit proxies never compete with a coplanar WORLD-raster overlay for
+    // the ray-traced primary depth.
     return globalUniform.rayCullMaskWorld | INSTANCE_MASK_REFRACT | INSTANCE_MASK_FIRST_PERSON;
 }
 
 uint getReflectionRefractionCullMask(uint surfInstCustomIndex, uint geometryInstanceFlags, bool isRefraction)
 {
-    uint world = globalUniform.rayCullMaskWorld | INSTANCE_MASK_REFRACT;
+    uint world = globalUniform.rayCullMaskWorld | INSTANCE_MASK_REFRACT |
+                 INSTANCE_MASK_NO_PRIMARY_VISIBILITY;
 
     if( ( geometryInstanceFlags & GEOM_INST_FLAG_IGNORE_REFRACT_AFTER ) != 0 )
     {
@@ -157,7 +162,8 @@ uint getShadowCullMask(uint surfInstCustomIndex)
 
 uint getIndirectIlluminationCullMask(uint surfInstCustomIndex)
 {
-    const uint world = globalUniform.rayCullMaskWorld;
+    const uint world = globalUniform.rayCullMaskWorld |
+                       INSTANCE_MASK_NO_PRIMARY_VISIBILITY;
     
     if ((surfInstCustomIndex & INSTANCE_CUSTOM_INDEX_FLAG_FIRST_PERSON) != 0)
     {

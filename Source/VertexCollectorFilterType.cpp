@@ -64,6 +64,15 @@ FL RTGL1::VertexCollectorFilterTypeFlags_GetForGeometry( const RgMeshInfo&      
     FL flags = 0;
 
 
+    // A NO_PRIMARY_VISIBILITY proxy gets its own primary-visibility group,
+    // which ASManager::MakeVkTLAS turns into a dedicated TLAS instance mask.
+    // Check it first: it must take precedence over NO_SHADOW / WORLD_1 etc.
+    if( primitive.flags & RG_MESH_PRIMITIVE_NO_PRIMARY_VISIBILITY )
+    {
+        return flags | FL( FT::PV_NO_PRIMARY_VISIBILITY );
+    }
+
+
     if( isStatic )
     {
         flags |= FL( FT::CF_STATIC_NON_MOVABLE );

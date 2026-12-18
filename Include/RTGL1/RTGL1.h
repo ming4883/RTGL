@@ -413,6 +413,14 @@ typedef enum RgMeshPrimitiveFlagBits
     // so the flat colour must not be added to framebufScreenEmission on the
     // primary path (which would brighten the on-screen panel).
     RG_MESH_PRIMITIVE_NO_PRIMARY_EMISSION   = 1 << 20,
+    // A BLAS proxy that must NOT be hit by primary (camera) rays, but stays
+    // visible to reflection/refraction, indirect and shadow-independent paths.
+    // RTGL1 puts it in a dedicated TLAS instance mask excluded from
+    // getPrimaryVisibilityCullMask(), so it cannot write ray-traced depth in
+    // front of a coplanar WORLD-raster overlay. Used by the dhewm3 port for
+    // the flat-colour GUI emit proxy: a crisp WORLD-raster GUI covers the same
+    // screen area, so the proxy must never occlude it via depth testing.
+    RG_MESH_PRIMITIVE_NO_PRIMARY_VISIBILITY = 1 << 21,
 } RgMeshPrimitiveFlagBits;
 typedef uint32_t RgMeshPrimitiveFlags;
 
