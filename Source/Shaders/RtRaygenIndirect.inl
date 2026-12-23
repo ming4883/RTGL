@@ -344,10 +344,18 @@ bool testSurfaceForReuseIndirect(
 
 
 
-#define TEMPORAL_SAMPLES_INDIR    1
+// O1: temporal loop breaks on the first accepted sample, so extra attempts
+// only cost work when reprojection/antilag rejects. Give rotation frames a few
+// retries at the wider TEMPORAL_RADIUS_INDIR_MAX instead of giving up at once.
+#define TEMPORAL_SAMPLES_INDIR    3
 #define TEMPORAL_RADIUS_INDIR_MAX 8.0
 
-#define SPATIAL_SAMPLES_INDIR 2
+// O1 A/B probe (2026-12-22): raise effective indirect sample count before
+// denoising. Baseline SPATIAL_SAMPLES_INDIR=2 with int(2*reuseWeight) yields
+// 0-2 spatial reuse taps per pixel, so a 1-spp indirect estimate reaches the
+// denoiser almost raw. B1 (world-anchored seed) proved anchoring alone cannot
+// reduce noise magnitude; the number of independent samples must go up.
+#define SPATIAL_SAMPLES_INDIR 6
 #define SPATIAL_RADIUS_INDIR  mix( 2.0, 8.0, clamp( globalUniform.renderHeight / 1080.0, 0.0, 1.0 ) ) 
 
 #define DEBUG_TRACE_BIAS_CORRECT_RAY 0
@@ -546,8 +554,11 @@ void main()
             const float antilagAlpha_Indir = texelFetch(
                 framebufDISGradientHistory_Sampler, pp / COMPUTE_ASVGF_STRATA_SIZE, 0 )[ 1 ];
 
-            // if there's too much difference, don't use a temporal sample
-            if( antilagAlpha_Indir > 0.25 )
+            // O1: baseline 0.25 discarded temporal reservoirs on most
+            // rotation frames (gradDIS[1] is genuinely large there), removing
+            // the only multi-frame sample accumulation before SVGF. Relax to
+            // 0.75 so only near-certain lighting changes reject history.
+            if( antilagAlpha_Indir > 0.75 )
             {
                 continue;
             }
